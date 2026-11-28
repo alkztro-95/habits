@@ -11,10 +11,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -26,10 +28,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -47,7 +49,7 @@ import androidx.compose.material.icons.rounded.CalendarViewWeek
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -175,7 +177,7 @@ fun RitmoApp(viewModel: HabitViewModel = viewModel()) {
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .navigationBarsPadding()
-                    .padding(bottom = if (showBottomChrome) 88.dp else 12.dp)
+                    .padding(bottom = if (showBottomChrome) 94.dp else 12.dp)
             )
         }
     ) { innerPadding ->
@@ -320,55 +322,69 @@ fun RitmoApp(viewModel: HabitViewModel = viewModel()) {
                 }
             }
 
-            AnimatedVisibility(
-                visible = showBottomChrome && (selectedTabRoute == RitmoRoutes.TODAY || selectedTabRoute == RitmoRoutes.OVERVIEW),
-                enter = fadeIn(tween(180)) + scaleIn(
-                    initialScale = 0.85f,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-                ),
-                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 16.dp, bottom = 96.dp)
-            ) {
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        editingHabit = null
-                        showEditorSheet = true
-                    },
-                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.new_habit),
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    shape = CircleShape,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    elevation = FloatingActionButtonDefaults.elevation(
-                        defaultElevation = 4.dp,
-                        pressedElevation = 6.dp
-                    ),
-                    modifier = Modifier.testTag("fab_new_habit")
-                )
-            }
-
             if (showBottomChrome) {
-                FloatingPillNavigationBar(
-                    tabs = tabs,
-                    currentRoute = selectedTabRoute,
-                    onSelectTab = { route ->
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        selectedTabRoute = route
-                    },
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 16.dp)
-                )
+                        .fillMaxWidth()
+                        .widthIn(max = 560.dp)
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FloatingPillNavigationBar(
+                        tabs = tabs,
+                        currentRoute = selectedTabRoute,
+                        onSelectTab = { route ->
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedTabRoute = route
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    AnimatedVisibility(
+                        visible = selectedTabRoute == RitmoRoutes.TODAY || selectedTabRoute == RitmoRoutes.OVERVIEW,
+                        enter = fadeIn(tween(180)) + scaleIn(
+                            initialScale = 0.82f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                        ) + expandHorizontally(
+                            expandFrom = Alignment.End,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ),
+                        exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.82f) + shrinkHorizontally(
+                            shrinkTowards = Alignment.End,
+                            animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                        )
+                    ) {
+                        FloatingActionButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                editingHabit = null
+                                showEditorSheet = true
+                            },
+                            shape = CircleShape,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            elevation = FloatingActionButtonDefaults.elevation(
+                                defaultElevation = 8.dp,
+                                pressedElevation = 10.dp
+                            ),
+                            modifier = Modifier
+                                .size(62.dp)
+                                .testTag("fab_new_habit")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = stringResource(R.string.new_habit),
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -494,19 +510,17 @@ private fun FloatingPillNavigationBar(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .widthIn(max = 480.dp),
+        modifier = modifier.height(62.dp),
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 12.dp,
+        shadowElevation = 10.dp,
         tonalElevation = 6.dp
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .fillMaxSize()
+                .padding(horizontal = 5.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEach { tab ->
@@ -533,12 +547,12 @@ private fun FloatingPillNavigationBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .minimumInteractiveComponentSize()
-                        .heightIn(min = 54.dp)
                         .clip(RoundedCornerShape(50))
                         .background(pillColor)
                         .clickable { onSelectTab(tab.route) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                         .testTag("nav_tab_${tab.route}"),
                     contentAlignment = Alignment.Center
                 ) {

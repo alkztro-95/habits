@@ -631,6 +631,28 @@ fun WeekStripSelector(
 }
 
 @Composable
+private fun StarburstCompletedBadge(
+    scale: Float = 1f,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .scale(scale)
+            .clip(ExpressiveShapes.Starburst12)
+            .background(MaterialTheme.colorScheme.primary),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Check,
+            contentDescription = "Completed",
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
 fun HabitCard(
     status: HabitWithDayStatus,
     onToggle: () -> Unit,
@@ -808,28 +830,36 @@ fun HabitCard(
                     )
                 }
 
-                if (habit.isBinary) {
-                    when (binaryStatus) {
-                        BinaryDayStatus.COMPLETED -> {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .scale(checkScale)
-                                    .clip(ExpressiveShapes.Starburst12)
-                                    .background(MaterialTheme.colorScheme.primary)
-                                    .testTag("binary_completed_badge_${habit.id}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Completed",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp)
+                AnimatedContent(
+                    targetState = when {
+                        habit.isBinary -> "binary_${binaryStatus.name}"
+                        habit.isAbstinence -> if (hasSlipsToday) "abst_slip_$slipCountToday" else "done"
+                        habit.isWeeklyCounter -> if (isDone) "done" else "weekly_$displayedCount"
+                        else -> if (isDone) "done" else "pending"
+                    },
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + scaleIn(
+                            initialScale = 0.78f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        )) togetherWith (fadeOut(tween(120)) + scaleOut(targetScale = 0.8f))
+                    },
+                    label = "top_right_corner_badge_${habit.id}"
+                ) { badgeKey ->
+                    when {
+                        badgeKey == "done" || badgeKey == "binary_${BinaryDayStatus.COMPLETED.name}" -> {
+                            StarburstCompletedBadge(
+                                scale = checkScale,
+                                modifier = Modifier.testTag(
+                                    if (habit.isBinary) "binary_completed_badge_${habit.id}"
+                                    else "habit_completed_badge_${habit.id}"
                                 )
-                            }
+                            )
                         }
 
-                        BinaryDayStatus.FAILED -> {
+                        habit.isBinary && binaryStatus == BinaryDayStatus.FAILED -> {
                             Surface(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -839,37 +869,59 @@ fun HabitCard(
                                 shape = CircleShape,
                                 modifier = Modifier.testTag("binary_failed_badge_${habit.id}")
                             ) {
-                                Text(
-                                    text = "OFF-PLAN",
-                                    style = RitmoTextStyles.MonoBadge,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Off-plan",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "OFF-PLAN",
+                                        style = RitmoTextStyles.MonoBadge,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
 
-                        BinaryDayStatus.SKIPPED -> {
+                        habit.isBinary && binaryStatus == BinaryDayStatus.SKIPPED -> {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 shape = CircleShape,
                                 modifier = Modifier.testTag("binary_skipped_badge_${habit.id}")
                             ) {
-                                Text(
-                                    text = "SKIPPED",
-                                    fontFamily = RobotoSerifFamily,
-                                    fontStyle = FontStyle.Italic,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipNext,
+                                        contentDescription = "Skipped",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "SKIPPED",
+                                        fontFamily = RobotoSerifFamily,
+                                        fontStyle = FontStyle.Italic,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = 0.4.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
 
-                        BinaryDayStatus.UNLOGGED -> {
+                        habit.isBinary && binaryStatus == BinaryDayStatus.UNLOGGED -> {
                             if (status.currentStreak > 0) {
                                 Surface(
                                     color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -915,90 +967,48 @@ fun HabitCard(
                                 }
                             }
                         }
-                    }
-                } else if (habit.isAbstinence) {
-                    Surface(
-                        color = if (hasSlipsToday) AccentTerracotta else MaterialTheme.colorScheme.primary,
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = if (hasSlipsToday) "SLIP" else "CLEAN",
-                            style = RitmoTextStyles.MonoBadge,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (hasSlipsToday) Color.White else MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                } else if (habit.isWeeklyCounter) {
-                    Surface(
-                        color = if (isDone) MaterialTheme.colorScheme.primary else pillContainerColor,
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = "WEEKLY",
-                            style = RitmoTextStyles.EditorialSubtitle,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontStyle = FontStyle.Italic,
-                            letterSpacing = 0.6.sp,
-                            color = if (isDone) MaterialTheme.colorScheme.onPrimary else subtitleColor,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                } else {
-                    AnimatedContent(
-                        targetState = Pair(isDone, isOverTarget),
-                        transitionSpec = {
-                            (fadeIn() + scaleIn(
-                                initialScale = 0.88f,
-                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-                            )) togetherWith (fadeOut() + scaleOut(targetScale = 0.9f))
-                        },
-                        label = "counter_status_pill_${habit.id}"
-                    ) { (doneState, overState) ->
-                        when {
-                            overState -> {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = CircleShape
-                                ) {
-                                    Text(
-                                        text = "+${displayedCount - habit.targetCount}",
-                                        style = RitmoTextStyles.MonoBadge,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+
+                        habit.isAbstinence && hasSlipsToday -> {
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenSlipLogger()
+                                },
+                                color = AccentTerracotta,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("abstinence_slip_badge_${habit.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Slip logged today",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
-                            !doneState && status.currentStreak > 0 -> {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                                    shape = CircleShape
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.LocalFireDepartment,
-                                            contentDescription = "Streak",
-                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Text(
-                                            text = "${status.currentStreak.toString().padStart(2, '0')}D",
-                                            style = RitmoTextStyles.MonoBadge,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                                        )
-                                    }
-                                }
+                        }
+
+                        habit.isWeeklyCounter -> {
+                            Surface(
+                                color = pillContainerColor,
+                                shape = CircleShape,
+                                modifier = Modifier.testTag("weekly_fraction_chip_${habit.id}")
+                            ) {
+                                Text(
+                                    text = "${displayedCount.toString().padStart(2, '0')}/${habit.targetCount.toString().padStart(2, '0')}",
+                                    style = RitmoTextStyles.MonoBadge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (displayedCount > 0) habit.accent.color else subtitleColor,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
                             }
-                            else -> {
-                                Spacer(modifier = Modifier.size(1.dp))
-                            }
+                        }
+
+                        else -> {
+                            Spacer(modifier = Modifier.size(1.dp))
                         }
                     }
                 }
