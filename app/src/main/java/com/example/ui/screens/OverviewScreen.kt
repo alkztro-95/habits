@@ -12,7 +12,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,7 +52,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +63,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -70,11 +78,13 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.BinaryDayStatus
 import com.example.data.model.BinaryFailureLog
+import com.example.data.model.HabitItem
 import com.example.data.model.HabitSlipLog
 import com.example.data.model.HabitType
 import com.example.data.model.MonthOverviewRow
 import com.example.data.model.OverviewPeriod
 import com.example.data.model.SimpleDate
+import com.example.data.model.WeekCellStatus
 import com.example.data.model.WeekOverviewRow
 import com.example.data.model.YearOverviewRow
 import com.example.ui.RitmoUiState
@@ -282,10 +292,12 @@ fun OverviewScreen(
                     }
 
                     OverviewPeriod.MONTH -> {
-                        items(state.monthOverviewRows, key = { "month_${it.habit.id}" }) { row ->
-                            MonthHabitSummaryCard(
-                                row = row,
-                                onClick = { onOpenHabitDetail(row.habit.id) }
+                        item(key = "overview_month") {
+                            MonthGridCard(
+                                today = state.today,
+                                monthDates = state.overviewMonthDates,
+                                rows = state.monthOverviewRows,
+                                onOpenHabitDetail = onOpenHabitDetail
                             )
                         }
                     }
@@ -718,163 +730,747 @@ private fun WeekGridCard(
     }
 }
 
+private data class MonthMatrixNoteEntry(
+    val habit: HabitItem,
+    val date: SimpleDate,
+    val badgeLabel: String,
+    val noteLines: List<String>,
+    val isWarningAmber: Boolean
+)
+
 @Composable
-private fun MonthHabitSummaryCard(
-    row: MonthOverviewRow,
-    onClick: () -> Unit
+private fun MonthGridCard(
+    today: SimpleDate,
+    monthDates: List<SimpleDate>,
+    rows: List<MonthOverviewRow>,
+    onOpenHabitDetail: (Long) -> Unit
 ) {
-    val accentColor = row.habit.accent.color
-    val animatedProgress by animateFloatAsState(
-        targetValue = (row.completionPercent / 100f).coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "month_prog_${row.habit.id}"
-    )
+    val sharedScrollState = rememberScrollState()
+    val density = LocalDensity.current
+    var timelineViewportWidthPx by remember { mutableIntStateOf(0) }
+    var lastAutoScrolledMonthEpoch by remember { mutableStateOf<Long?>(null) }
+
+    var selectedDayKey by remember(monthDates.firstOrNull()?.epochDay) {
+        mutableStateOf<Pair<Long, Long>?>(null)
+    }
+    var showAllMonthNotes by remember(monthDates.firstOrNull()?.epochDay) {
+        mutableStateOf(false)
+    }
+
+    val dayCellSize = 28.dp
+    val dayCellSpacing = 4.dp
+
+    LaunchedEffect(
+        monthDates.firstOrNull()?.epochDay,
+        timelineViewportWidthPx,
+        sharedScrollState.maxValue
+    ) {
+        val firstEpoch = monthDates.firstOrNull()?.epochDay ?: return@LaunchedEffect
+        if (lastAutoScrolledMonthEpoch == firstEpoch) return@LaunchedEffect
+        if (timelineViewportWidthPx <= 0) return@LaunchedEffect
+
+        val todayIndex = monthDates.indexOfFirst { it == today }
+        if (todayIndex >= 0 && sharedScrollState.maxValue > 0) {
+            val stridePx = with(density) { (dayCellSize + dayCellSpacing).toPx() }
+            val trailingPadPx = with(density) { 8.dp.toPx() }
+            val targetOffset = ((todayIndex + 1) * stridePx - timelineViewportWidthPx + trailingPadPx)
+                .toInt()
+                .coerceIn(0, sharedScrollState.maxValue)
+            sharedScrollState.scrollTo(targetOffset)
+            lastAutoScrolledMonthEpoch = firstEpoch
+        } else if (todayIndex < 0) {
+            sharedScrollState.scrollTo(0)
+            lastAutoScrolledMonthEpoch = firstEpoch
+        } else if (sharedScrollState.maxValue == 0) {
+            lastAutoScrolledMonthEpoch = firstEpoch
+        }
+    }
+
+    val monthNotes = remember(rows) {
+        buildList {
+            rows.forEach { row ->
+                row.cells.forEach { cell ->
+                    when {
+                        row.habit.isBinary && cell.binaryStatus == BinaryDayStatus.FAILED -> {
+                            add(
+                                MonthMatrixNoteEntry(
+                                    habit = row.habit,
+                                    date = cell.date,
+                                    badgeLabel = "OFF-PLAN",
+                                    noteLines = listOf(cell.note.ifBlank { "Marked off-plan" }),
+                                    isWarningAmber = false
+                                )
+                            )
+                        }
+                        row.habit.isAbstinence && cell.slipCount > 0 -> {
+                            add(
+                                MonthMatrixNoteEntry(
+                                    habit = row.habit,
+                                    date = cell.date,
+                                    badgeLabel = if (cell.slipCount == 1) "1 SLIP" else "${cell.slipCount} SLIPS",
+                                    noteLines = cell.slipNotes.ifEmpty { listOf("Slip logged") },
+                                    isWarningAmber = cell.slipCount == 1
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }.sortedByDescending { it.date.epochDay }
+    }
+
+    val selectedCellNote = remember(selectedDayKey, monthNotes) {
+        val key = selectedDayKey ?: return@remember null
+        monthNotes.firstOrNull { it.habit.id == key.first && it.date.epochDay == key.second }
+    }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick),
+            .testTag("overview_month_grid"),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Header row: Habit | 01 02 03 ... 30/31 (scrollable) | Goal
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Text(
+                    text = "Habit",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(104.dp)
+                )
+
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .onSizeChanged { timelineViewportWidthPx = it.width }
+                        .horizontalScroll(sharedScrollState)
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(dayCellSpacing),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(
-                                ExpressiveMorphShape(
-                                    from = row.habit.category.expressiveShapeKind(),
-                                    to = ExpressiveShapeKind.STARBURST_12,
-                                    morphFraction = if (row.completionPercent >= 100) 1f else 0f
-                                )
+                    monthDates.forEach { date ->
+                        val isToday = date == today
+                        Box(
+                            modifier = Modifier.width(dayCellSize),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = date.dayOfMonth.toString().padStart(2, '0'),
+                                style = RitmoTextStyles.MonoBadge,
+                                fontSize = 10.sp,
+                                fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (isToday) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
                             )
-                            .background(accentColor.copy(alpha = 0.22f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = row.habit.icon.icon,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = row.habit.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val detailLine = when (row.habit.type) {
-                            HabitType.BINARY -> {
-                                val skippedSuffix = if (row.skippedCount > 0) " · ${row.skippedCount} SKIPPED" else ""
-                                "${row.completedPeriodsCount}/${row.totalPeriodsCount} ON-PLAN RATE$skippedSuffix"
-                            }
-                            HabitType.COUNTER -> "${row.completedPeriodsCount}/${row.totalPeriodsCount} DAYS · ${row.totalUnitsLogged} ${row.habit.unitLabel.ifBlank { "units" }.uppercase()}"
-                            HabitType.WEEKLY_COUNTER -> "${row.completedPeriodsCount}/${row.totalPeriodsCount} WEEKS · ${row.totalUnitsLogged} ${row.habit.unitLabel.ifBlank { "units" }.uppercase()}"
-                            HabitType.ABSTINENCE -> "${row.completedPeriodsCount}/${row.totalPeriodsCount} CLEAN DAYS · BEST ${row.longestCleanStreak.toString().padStart(2, '0')}D"
                         }
-                        Text(
-                            text = detailLine,
-                            style = RitmoTextStyles.MonoBadge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+                Text(
+                    text = "Goal",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(58.dp)
+                )
+            }
+
+            rows.forEach { row ->
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
                 ) {
-                    if (row.habit.isWeeklyCounter && row.completionPercent >= 100) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Left pinned column: icon + habit name
+                        Row(
+                            modifier = Modifier
+                                .width(102.dp)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .clickable { onOpenHabitDetail(row.habit.id) }
+                                .padding(end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(row.habit.category.expressiveShape())
+                                    .background(row.habit.accent.color.copy(alpha = 0.20f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = row.habit.icon.icon,
+                                    contentDescription = null,
+                                    tint = row.habit.accent.color,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = row.habit.name,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        // Center synchronized scrollable month timeline (days 01..28/30/31)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(sharedScrollState)
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(dayCellSpacing),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            row.cells.forEach { cell ->
+                                val isInspectableNote = (row.habit.isBinary && cell.binaryStatus == BinaryDayStatus.FAILED) ||
+                                    (row.habit.isAbstinence && cell.slipCount > 0)
+                                val isSelectedCell = selectedDayKey == (row.habit.id to cell.date.epochDay)
+
+                                MonthMatrixDayCell(
+                                    habit = row.habit,
+                                    cell = cell,
+                                    cellSize = dayCellSize,
+                                    isSelected = isSelectedCell,
+                                    onClick = if (isInspectableNote) {
+                                        {
+                                            val key = row.habit.id to cell.date.epochDay
+                                            selectedDayKey = if (selectedDayKey == key) null else key
+                                            showAllMonthNotes = false
+                                        }
+                                    } else null
+                                )
+                            }
+                        }
+
+                        // Right pinned column: Goal summary badge
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .width(58.dp)
+                                .clickable { onOpenHabitDetail(row.habit.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val fractionLabel = "${row.completedPeriodsCount}/${row.totalPeriodsCount}"
+                            val goalMet = row.completionPercent >= 100 && row.totalPeriodsCount > 0
+                            if (goalMet) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(ExpressiveShapes.Starburst12)
+                                                .background(MaterialTheme.colorScheme.primary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Monthly goal completed",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = fractionLabel,
+                                            style = RitmoTextStyles.MonoBadge,
+                                            fontSize = 9.sp,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "${row.completionPercent}%",
+                                            style = RitmoTextStyles.MonoBadge,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (row.completionPercent > 0) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                        Text(
+                                            text = fractionLabel,
+                                            style = RitmoTextStyles.MonoBadge,
+                                            fontSize = 9.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Selected failed/slip day note inspector
+            AnimatedVisibility(
+                visible = selectedCellNote != null,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(tween(180)),
+                exit = shrinkVertically() + fadeOut(tween(140))
+            ) {
+                selectedCellNote?.let { item ->
+                    val badgeColor = if (item.isWarningAmber) AccentAmber else AccentTerracotta
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("month_selected_note_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = badgeColor
+                                    ) {
+                                        Text(
+                                            text = item.badgeLabel,
+                                            style = RitmoTextStyles.MonoBadge,
+                                            fontSize = 9.5.sp,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${item.habit.name} · ${item.date.formatShort()}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { selectedDayKey = null },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Dismiss note",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            item.noteLines.forEach { line ->
+                                Text(
+                                    text = "• $line",
+                                    style = RitmoTextStyles.EditorialSubtitle,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compact notes chip below the matrix when off-plan / slip notes exist
+            if (monthNotes.isNotEmpty()) {
+                val chevronAngle by animateFloatAsState(
+                    targetValue = if (showAllMonthNotes) 180f else 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "month_notes_chip_chevron"
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                showAllMonthNotes = !showAllMonthNotes
+                                if (showAllMonthNotes) selectedDayKey = null
+                            }
+                            .testTag("month_notes_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Notes,
+                                contentDescription = null,
+                                tint = AccentTerracotta,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Logged notes (${monthNotes.size}) · Tap ✕ days",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (showAllMonthNotes) "Hide notes" else "Show notes",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(17.dp)
+                                    .rotate(chevronAngle)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showAllMonthNotes,
+                        enter = expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) + fadeIn(tween(180)),
+                        exit = shrinkVertically() + fadeOut(tween(140))
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            monthNotes.take(12).forEach { entry ->
+                                val badgeColor = if (entry.isWarningAmber) AccentAmber else AccentTerracotta
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.habit.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = entry.noteLines.joinToString(" · "),
+                                                style = RitmoTextStyles.EditorialSubtitle,
+                                                fontSize = 13.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "${entry.date.formatShort()} · ${entry.badgeLabel}",
+                                            style = RitmoTextStyles.MonoBadge,
+                                            fontSize = 10.sp,
+                                            color = badgeColor
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthMatrixDayCell(
+    habit: HabitItem,
+    cell: WeekCellStatus,
+    cellSize: androidx.compose.ui.unit.Dp,
+    isSelected: Boolean,
+    onClick: (() -> Unit)?
+) {
+    Box(
+        modifier = Modifier
+            .size(cellSize)
+            .clip(CircleShape)
+            .then(
+                if (isSelected) {
+                    Modifier.border(
+                        width = 1.5.dp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        shape = CircleShape
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            cell.isFuture || !cell.isScheduled -> {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f))
+                )
+            }
+
+            habit.isAbstinence -> {
+                when {
+                    !cell.isTracked -> {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f))
+                        )
+                    }
+                    cell.slipCount == 0 && cell.isDone -> {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
                                 .clip(ExpressiveShapes.Starburst12)
-                                .background(accentColor),
+                                .background(MaterialTheme.colorScheme.primary),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
-                                contentDescription = "Weekly goal completed",
+                                contentDescription = "Clean day",
                                 tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = accentColor.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(
-                                    SpanStyle(
-                                        fontFamily = RobotoMonoFamily,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 22.sp,
-                                        fontFeatureSettings = "tnum",
-                                        color = accentColor
-                                    )
-                                ) {
-                                    append("${row.completionPercent}")
-                                }
-                                withStyle(
-                                    SpanStyle(
-                                        fontFamily = RobotoMonoFamily,
-                                        fontWeight = FontWeight.Light,
-                                        fontSize = 18.sp,
-                                        fontFeatureSettings = "tnum",
-                                        color = accentColor.copy(alpha = 0.85f)
-                                    )
-                                ) {
-                                    append("%")
-                                }
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(if (cell.slipCount == 1) AccentAmber else AccentTerracotta),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "${cell.slipCount} slip(s)",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            habit.isBinary -> {
+                when (cell.binaryStatus) {
+                    BinaryDayStatus.COMPLETED -> {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(ExpressiveShapes.Starburst12)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Completed",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    BinaryDayStatus.FAILED -> {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(AccentTerracotta),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Failed off-plan",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                    BinaryDayStatus.SKIPPED -> {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "Skipped",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                    BinaryDayStatus.UNLOGGED -> {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(11.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            ) {
-                if (animatedProgress > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(animatedProgress)
-                            .clip(CircleShape)
-                            .background(accentColor)
-                    )
+
+            habit.isWeeklyCounter -> {
+                when {
+                    cell.count > 0 -> {
+                        val badgeColor = if (cell.weekGoalMet) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        }
+                        val textColor = if (cell.weekGoalMet) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(23.dp)
+                                .clip(if (cell.weekGoalMet) ExpressiveShapes.Starburst12 else CircleShape)
+                                .background(badgeColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = cell.count.toString(),
+                                style = RitmoTextStyles.MonoBadge,
+                                fontSize = 10.sp,
+                                color = textColor
+                            )
+                        }
+                    }
+                    cell.weekGoalMet -> {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(ExpressiveShapes.Starburst12)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Week goal met",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f))
+                        )
+                    }
                 }
             }
-            if (row.habit.isAbstinence) {
-                Spacer(modifier = Modifier.height(12.dp))
-                ExpandableSlipNotesLog(slips = row.recentSlipLogs)
-            } else if (row.habit.isBinary) {
-                Spacer(modifier = Modifier.height(12.dp))
-                ExpandableBinaryFailureNotesLog(
-                    failures = row.recentFailureLogs,
-                    failedCount = row.failedCount
-                )
+
+            else -> {
+                when {
+                    cell.isDone -> {
+                        Box(
+                            modifier = Modifier
+                                .size(23.dp)
+                                .clip(ExpressiveShapes.Starburst12)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = cell.count.toString(),
+                                style = RitmoTextStyles.MonoBadge,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                    cell.count > 0 -> {
+                        Box(
+                            modifier = Modifier
+                                .size(23.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = cell.count.toString(),
+                                style = RitmoTextStyles.MonoBadge,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        )
+                    }
+                }
             }
         }
     }

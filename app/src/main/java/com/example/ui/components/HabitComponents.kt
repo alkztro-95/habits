@@ -147,6 +147,7 @@ import com.example.ui.theme.RitmoTextStyles
 import com.example.ui.theme.RobotoFlexFamily
 import com.example.ui.theme.RobotoMonoFamily
 import com.example.ui.theme.RobotoSerifFamily
+import com.example.ui.theme.SlantedRoundedParallelogramShape
 import com.example.ui.theme.WarmSlipContainerDark
 import com.example.ui.theme.WarmSlipContainerLight
 import com.example.ui.theme.expressiveShape
@@ -775,7 +776,22 @@ fun HabitCard(
         )
     }
 
-    val bentoShape = RoundedCornerShape(28.dp)
+    val cardSlantMorph by animateFloatAsState(
+        targetValue = if (isDone) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "card_slant_morph_${habit.id}"
+    )
+
+    val bentoShape = remember(cardSlantMorph) {
+        SlantedRoundedParallelogramShape(
+            cornerRadius = 28.dp,
+            slantDegrees = 7f,
+            morphFraction = cardSlantMorph
+        )
+    }
 
     Card(
         modifier = modifier
@@ -791,10 +807,14 @@ fun HabitCard(
         colors = CardDefaults.cardColors(containerColor = cardColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
+        val innerHorizontalPadding = 13.dp + (6.dp * cardSlantMorph)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(13.dp),
+                .padding(
+                    horizontal = innerHorizontalPadding,
+                    vertical = 13.dp
+                ),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // Top Row: Expressive geometric shape icon badge + status pill / starburst badge

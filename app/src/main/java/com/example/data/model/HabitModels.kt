@@ -598,7 +598,10 @@ data class WeekCellStatus(
     val isFuture: Boolean,
     val binaryStatus: BinaryDayStatus = BinaryDayStatus.UNLOGGED,
     val slipCount: Int = 0,
-    val isTracked: Boolean = true
+    val isTracked: Boolean = true,
+    val note: String = "",
+    val slipNotes: List<String> = emptyList(),
+    val weekGoalMet: Boolean = false
 )
 
 data class WeekOverviewRow(
@@ -617,6 +620,7 @@ data class MonthOverviewRow(
     val completedPeriodsCount: Int, // days completed (or weeks completed for weekly target)
     val totalPeriodsCount: Int,
     val totalUnitsLogged: Int,
+    val cells: List<WeekCellStatus> = emptyList(),
     val failedCount: Int = 0,
     val skippedCount: Int = 0,
     val recentFailureLogs: List<BinaryFailureLog> = emptyList(),

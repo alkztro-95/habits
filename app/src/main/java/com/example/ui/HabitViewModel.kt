@@ -59,6 +59,7 @@ sealed interface RitmoUiState {
         val overviewCanGoNext: Boolean,
         val overviewPeriodLabel: String,
         val overviewWeekDates: List<SimpleDate>,
+        val overviewMonthDates: List<SimpleDate> = emptyList(),
         val weekOverviewRows: List<WeekOverviewRow>,
         val monthOverviewRows: List<MonthOverviewRow>,
         val yearOverviewRows: List<YearOverviewRow>
@@ -752,10 +753,60 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
 
         val targetMonthStart = SimpleDate(today.year, today.month, 1).plusMonths(overviewParams.monthOffset)
         val daysInTargetMonth = SimpleDate.daysInMonth(targetMonthStart.year, targetMonthStart.month)
+        val overviewMonthDates = (0 until daysInTargetMonth).map { targetMonthStart.plusDays(it.toLong()) }
         val monthEnd = SimpleDate(targetMonthStart.year, targetMonthStart.month, daysInTargetMonth)
         val effectiveMonthEnd = if (monthEnd > today) today else monthEnd
 
         val monthOverviewRows = active.map { habit ->
+            val weeklyGoalByStartDay = if (habit.isWeeklyCounter) {
+                overviewMonthDates
+                    .map { it.startOfWeek() }
+                    .distinct()
+                    .associate { weekStart ->
+                        weekStart.epochDay to (StreakCalculator.calculateWeeklySum(habit.id, weekStart, completionLookup) >= habit.targetCount)
+                    }
+            } else {
+                emptyMap()
+            }
+
+            val monthCells = overviewMonthDates.map { date ->
+                val completion = completionLookup[habit.id to date.epochDay]
+                val count = completion?.completedCount ?: 0
+                val binaryStatus = if (habit.isBinary) {
+                    BinaryDayStatus.fromEntity(completion, habit.targetCount)
+                } else {
+                    BinaryDayStatus.UNLOGGED
+                }
+                val daySlips = slipsByHabitAndDay[habit.id to date.epochDay].orEmpty()
+                val slipCount = daySlips.size
+                val isTracked = !habit.isAbstinence || date.epochDay >= habit.createdAtEpochDay || slipCount > 0
+                val isScheduled = habit.isScheduledOn(date)
+                val weekGoalMet = if (habit.isWeeklyCounter) {
+                    weeklyGoalByStartDay[date.startOfWeek().epochDay] == true
+                } else {
+                    false
+                }
+                val isDone = when (habit.type) {
+                    HabitType.BINARY -> binaryStatus == BinaryDayStatus.COMPLETED
+                    HabitType.COUNTER -> count >= habit.targetCount
+                    HabitType.WEEKLY_COUNTER -> weekGoalMet || count > 0
+                    HabitType.ABSTINENCE -> isTracked && date <= today && slipCount == 0
+                }
+                WeekCellStatus(
+                    date = date,
+                    count = count,
+                    isDone = isDone,
+                    isScheduled = isScheduled,
+                    isFuture = date > today,
+                    binaryStatus = binaryStatus,
+                    slipCount = slipCount,
+                    isTracked = isTracked,
+                    note = completion?.note.orEmpty(),
+                    slipNotes = daySlips.map { it.note.ifBlank { "Slip logged" } },
+                    weekGoalMet = weekGoalMet
+                )
+            }
+
             when (habit.type) {
                 HabitType.WEEKLY_COUNTER -> {
                     val habitStartDay = minOf(habit.createdAtEpochDay, earliestCompletionByHabit[habit.id] ?: habit.createdAtEpochDay)
@@ -786,7 +837,8 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                         completionPercent = rate,
                         completedPeriodsCount = weeksCompleted,
                         totalPeriodsCount = weeksTotal,
-                        totalUnitsLogged = unitsSum
+                        totalUnitsLogged = unitsSum,
+                        cells = monthCells
                     )
                 }
 
@@ -824,6 +876,7 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                         completedPeriodsCount = cleanDays,
                         totalPeriodsCount = scheduled,
                         totalUnitsLogged = slipsTotal,
+                        cells = monthCells,
                         longestCleanStreak = bestMonthClean,
                         totalSlipsCount = slipsTotal,
                         recentSlipLogs = monthSlipLogs
@@ -854,6 +907,7 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                         completedPeriodsCount = completed,
                         totalPeriodsCount = evaluated,
                         totalUnitsLogged = completed,
+                        cells = monthCells,
                         failedCount = failed,
                         skippedCount = skipped,
                         recentFailureLogs = monthFailures
@@ -879,7 +933,8 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                         completionPercent = rate,
                         completedPeriodsCount = completed,
                         totalPeriodsCount = scheduled,
-                        totalUnitsLogged = unitsSum
+                        totalUnitsLogged = unitsSum,
+                        cells = monthCells
                     )
                 }
             }
@@ -1071,6 +1126,7 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             overviewCanGoNext = overviewCanNext,
             overviewPeriodLabel = overviewLabel,
             overviewWeekDates = overviewWeekDates,
+            overviewMonthDates = overviewMonthDates,
             weekOverviewRows = weekOverviewRows,
             monthOverviewRows = monthOverviewRows,
             yearOverviewRows = yearOverviewRows

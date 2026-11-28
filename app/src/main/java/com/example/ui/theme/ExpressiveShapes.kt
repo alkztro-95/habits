@@ -1,16 +1,24 @@
 package com.example.ui.theme
 
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.example.data.model.HabitCategory
 import kotlin.math.PI
+import kotlin.math.acos
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.tan
 
 enum class ExpressiveShapeKind {
     CLOVER_4_LEAF,
@@ -56,6 +64,103 @@ data class ExpressiveMorphShape(
             } else {
                 path.lineTo(x, y)
             }
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+}
+
+/**
+ * Material 3 Expressive outer container shape that smoothly morphs between a standard
+ * rounded square (morphFraction = 0f) and a slanted rounded parallelogram (morphFraction = 1f)
+ * without skewing or distorting any inner content.
+ */
+data class SlantedRoundedParallelogramShape(
+    val cornerRadius: Dp = 28.dp,
+    val slantDegrees: Float = 7f,
+    val morphFraction: Float = 0f
+) : Shape {
+
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val w = size.width
+        val h = size.height
+        val rPx = with(density) { cornerRadius.toPx() }.coerceAtMost(min(w, h) * 0.45f)
+        val t = morphFraction.coerceIn(0f, 1f)
+
+        if (t <= 0.001f) {
+            return Outline.Rounded(
+                RoundRect(
+                    left = 0f,
+                    top = 0f,
+                    right = w,
+                    bottom = h,
+                    cornerRadius = CornerRadius(rPx, rPx)
+                )
+            )
+        }
+
+        val slantRad = (slantDegrees * PI / 180.0).toFloat()
+        val slantDx = (h * tan(slantRad) * t).coerceAtMost(w * 0.25f)
+
+        val vertices = if (layoutDirection == LayoutDirection.Rtl) {
+            listOf(
+                Offset(0f, 0f),
+                Offset(w - slantDx, 0f),
+                Offset(w, h),
+                Offset(slantDx, h)
+            )
+        } else {
+            listOf(
+                Offset(slantDx, 0f),
+                Offset(w, 0f),
+                Offset(w - slantDx, h),
+                Offset(0f, h)
+            )
+        }
+
+        val path = Path()
+        for (i in vertices.indices) {
+            val prev = vertices[(i + 3) % 4]
+            val curr = vertices[i]
+            val next = vertices[(i + 1) % 4]
+
+            val inDx = curr.x - prev.x
+            val inDy = curr.y - prev.y
+            val inLen = hypot(inDx, inDy).coerceAtLeast(0.001f)
+            val inDir = Offset(inDx / inLen, inDy / inLen)
+
+            val outDx = next.x - curr.x
+            val outDy = next.y - curr.y
+            val outLen = hypot(outDx, outDy).coerceAtLeast(0.001f)
+            val outDir = Offset(outDx / outLen, outDy / outLen)
+
+            val dot = ((-inDir.x * outDir.x) + (-inDir.y * outDir.y)).coerceIn(-0.999f, 0.999f)
+            val theta = acos(dot)
+            val maxOffset = min(inLen, outLen) * 0.45f
+            val tangentDist = (rPx / tan(theta / 2f)).coerceAtMost(maxOffset)
+
+            val tIn = Offset(curr.x - inDir.x * tangentDist, curr.y - inDir.y * tangentDist)
+            val tOut = Offset(curr.x + outDir.x * tangentDist, curr.y + outDir.y * tangentDist)
+
+            val sweep = PI.toFloat() - theta
+            val handleLen = if (tangentDist > 0.001f) {
+                ((4f / 3f) * tan(sweep / 4f) * rPx).coerceIn(0f, tangentDist * 0.85f)
+            } else {
+                0f
+            }
+            val cp1 = Offset(tIn.x + inDir.x * handleLen, tIn.y + inDir.y * handleLen)
+            val cp2 = Offset(tOut.x - outDir.x * handleLen, tOut.y - outDir.y * handleLen)
+
+            if (i == 0) {
+                path.moveTo(tIn.x, tIn.y)
+            } else {
+                path.lineTo(tIn.x, tIn.y)
+            }
+            path.cubicTo(cp1.x, cp1.y, cp2.x, cp2.y, tOut.x, tOut.y)
         }
         path.close()
         return Outline.Generic(path)
