@@ -1,0 +1,6 @@
+{
+  "name": "Habits",
+  "description": "Offline Material You daily habit tracker supporting unlimited binary and counter habits, custom targets, and historical date editing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
