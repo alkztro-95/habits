@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.HabitCompletionEntity
 import com.example.data.local.HabitSlipEntity
 import com.example.data.local.RitmoDatabase
+import com.example.data.model.BinaryDayStatus
+import com.example.data.model.BinaryFailureLog
 import com.example.data.model.DayHabitOutcome
 import com.example.data.model.HabitAccent
 import com.example.data.model.HabitCategory
@@ -71,7 +73,9 @@ data class HabitDetailUiState(
     val totalCompletions: Int,
     val completionsByDay: Map<Long, HabitCompletionEntity>,
     val slips: List<HabitSlipLog> = emptyList(),
-    val suggestedSlipNotes: List<String> = emptyList()
+    val suggestedSlipNotes: List<String> = emptyList(),
+    val recentFailureLogs: List<BinaryFailureLog> = emptyList(),
+    val suggestedFailureNotes: List<String> = emptyList()
 )
 
 private data class HabitDataSnapshot(
@@ -186,17 +190,40 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 slips = slips,
                 today = today
             )[habit.id].orEmpty()
+            val skippedDays = StreakCalculator.buildSkippedDaysMap(
+                habits = listOf(habit),
+                completions = completions
+            )[habit.id].orEmpty()
+            val failedDays = StreakCalculator.buildFailedDaysMap(
+                habits = listOf(habit),
+                completions = completions
+            )[habit.id].orEmpty()
             val domainSlips = slips.map { it.toDomain() }
             val suggestedNotes = buildSuggestedSlipNotes(domainSlips)
+            val failureLogs = if (habit.isBinary) {
+                completions
+                    .filter { BinaryDayStatus.fromEntity(it, habit.targetCount) == BinaryDayStatus.FAILED }
+                    .map {
+                        BinaryFailureLog(
+                            habitId = habit.id,
+                            epochDay = it.epochDay,
+                            timestampMillis = it.updatedAtMillis,
+                            note = it.note
+                        )
+                    }
+                    .sortedByDescending { it.epochDay }
+            } else emptyList()
             HabitDetailUiState(
                 habit = habit,
-                currentStreak = StreakCalculator.calculateCurrentStreak(habit, completedDays, lookup, today),
-                bestStreak = StreakCalculator.calculateBestStreak(habit, completedDays, lookup, today),
-                completionRate30Days = StreakCalculator.calculateCompletionRateLastDays(habit, completedDays, lookup, 30, today),
+                currentStreak = StreakCalculator.calculateCurrentStreak(habit, completedDays, lookup, today, skippedDays, failedDays),
+                bestStreak = StreakCalculator.calculateBestStreak(habit, completedDays, lookup, today, skippedDays),
+                completionRate30Days = StreakCalculator.calculateCompletionRateLastDays(habit, completedDays, lookup, 30, today, skippedDays),
                 totalCompletions = completedDays.size,
                 completionsByDay = completions.associateBy { it.epochDay },
                 slips = domainSlips,
-                suggestedSlipNotes = suggestedNotes
+                suggestedSlipNotes = suggestedNotes,
+                recentFailureLogs = failureLogs,
+                suggestedFailureNotes = buildSuggestedFailureNotes(failureLogs)
             )
         }
     }
@@ -265,6 +292,24 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 repository.toggleBinaryHabit(habit, epochDay)
             } else {
                 repository.adjustHabitCount(habit, epochDay, +1)
+            }
+        }
+    }
+
+    fun setBinaryStatus(
+        habit: HabitItem,
+        epochDay: Long,
+        status: BinaryDayStatus,
+        noteOverride: String? = null
+    ) {
+        if (epochDay > SimpleDate.today().epochDay) {
+            _snackbarMessage.value = "Future days cannot be logged"
+            return
+        }
+        viewModelScope.launch {
+            repository.setBinaryStatus(habit, epochDay, status, noteOverride)
+            if (status == BinaryDayStatus.FAILED && noteOverride != null) {
+                _snackbarMessage.value = "Off-plan note saved for ${habit.name}"
             }
         }
     }
@@ -380,6 +425,26 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             .take(8)
     }
 
+    private fun buildSuggestedFailureNotes(logs: List<BinaryFailureLog>): List<String> {
+        if (logs.isEmpty()) return emptyList()
+        val freq = mutableMapOf<String, Int>()
+        val latestTime = mutableMapOf<String, Long>()
+        for (log in logs) {
+            val clean = log.note.trim()
+            if (clean.isNotEmpty()) {
+                freq[clean] = (freq[clean] ?: 0) + 1
+                val prevTime = latestTime[clean] ?: 0L
+                if (log.timestampMillis > prevTime) latestTime[clean] = log.timestampMillis
+            }
+        }
+        return freq.keys
+            .sortedWith(
+                compareByDescending<String> { freq[it] ?: 0 }
+                    .thenByDescending { latestTime[it] ?: 0L }
+            )
+            .take(8)
+    }
+
     private fun buildReadyState(
         allHabits: List<HabitItem>,
         allCompletions: List<HabitCompletionEntity>,
@@ -394,23 +459,49 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         val archived = allHabits.filter { it.isArchived }
 
         val completedDaysMap = StreakCalculator.buildCompletedDaysMap(allHabits, allCompletions, allSlips, today)
+        val skippedDaysMap = StreakCalculator.buildSkippedDaysMap(allHabits, allCompletions)
+        val failedDaysMap = StreakCalculator.buildFailedDaysMap(allHabits, allCompletions)
         val completionLookup = allCompletions.associateBy { it.habitId to it.epochDay }
         val domainSlips = allSlips.map { it.toDomain() }
         val slipsByHabit = domainSlips.groupBy { it.habitId }
         val slipsByHabitAndDay = domainSlips.groupBy { it.habitId to it.epochDay }
+        val habitsById = allHabits.associateBy { it.id }
+        val binaryFailuresByHabit = allCompletions
+            .mapNotNull { c ->
+                val habit = habitsById[c.habitId] ?: return@mapNotNull null
+                if (!habit.isBinary) return@mapNotNull null
+                if (BinaryDayStatus.fromEntity(c, habit.targetCount) != BinaryDayStatus.FAILED) return@mapNotNull null
+                BinaryFailureLog(
+                    habitId = habit.id,
+                    epochDay = c.epochDay,
+                    timestampMillis = c.updatedAtMillis,
+                    note = c.note
+                )
+            }
+            .sortedByDescending { it.epochDay }
+            .groupBy { it.habitId }
         val selectedWeekStart = selectedDate.startOfWeek()
 
         fun toStatus(habit: HabitItem, day: SimpleDate, weekStart: SimpleDate): HabitWithDayStatus {
             val completedDays = completedDaysMap[habit.id].orEmpty()
+            val skippedDays = skippedDaysMap[habit.id].orEmpty()
+            val failedDays = failedDaysMap[habit.id].orEmpty()
             val entry = completionLookup[habit.id to day.epochDay]
             val dayCount = entry?.completedCount ?: 0
             val weeklySum = if (habit.isWeeklyCounter) {
                 StreakCalculator.calculateWeeklySum(habit.id, weekStart, completionLookup)
             } else 0
+            val binaryStatus = if (habit.isBinary) {
+                BinaryDayStatus.fromEntity(entry, habit.targetCount)
+            } else {
+                BinaryDayStatus.UNLOGGED
+            }
             val habitSlips = slipsByHabit[habit.id].orEmpty()
             val daySlips = slipsByHabitAndDay[habit.id to day.epochDay].orEmpty()
+            val habitFailures = binaryFailuresByHabit[habit.id].orEmpty()
             val isCompleted = when (habit.type) {
-                HabitType.BINARY, HabitType.COUNTER -> dayCount >= habit.targetCount
+                HabitType.BINARY -> binaryStatus == BinaryDayStatus.COMPLETED
+                HabitType.COUNTER -> dayCount >= habit.targetCount
                 HabitType.WEEKLY_COUNTER -> weeklySum >= habit.targetCount
                 HabitType.ABSTINENCE -> daySlips.isEmpty()
             }
@@ -419,11 +510,14 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 dayCount = dayCount,
                 weeklyCumulativeCount = weeklySum,
                 isCompletedOnSelectedDay = isCompleted,
-                currentStreak = StreakCalculator.calculateCurrentStreak(habit, completedDays, completionLookup, today),
-                bestStreak = StreakCalculator.calculateBestStreak(habit, completedDays, completionLookup, today),
+                currentStreak = StreakCalculator.calculateCurrentStreak(habit, completedDays, completionLookup, today, skippedDays, failedDays),
+                bestStreak = StreakCalculator.calculateBestStreak(habit, completedDays, completionLookup, today, skippedDays),
                 noteForDay = entry?.note.orEmpty(),
-                completionRate30Days = StreakCalculator.calculateCompletionRateLastDays(habit, completedDays, completionLookup, 30, today),
+                completionRate30Days = StreakCalculator.calculateCompletionRateLastDays(habit, completedDays, completionLookup, 30, today, skippedDays),
                 totalCompletions = completedDays.size,
+                binaryStatus = binaryStatus,
+                suggestedFailureNotes = buildSuggestedFailureNotes(habitFailures),
+                recentFailureLogs = habitFailures.take(10),
                 slipsForSelectedDay = daySlips,
                 recentSlipLogs = habitSlips.take(10),
                 suggestedSlipNotes = buildSuggestedSlipNotes(habitSlips)
@@ -437,7 +531,9 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         val scheduledOnSelected = active.filter { it.isScheduledOn(selectedDate) }
         val scheduledStatuses = scheduledOnSelected.map { toStatus(it, selectedDate, selectedWeekStart) }
 
-        val dailyStatusesSelected = scheduledStatuses.filter { !it.habit.isWeeklyCounter }
+        val dailyStatusesSelected = scheduledStatuses.filter {
+            !it.habit.isWeeklyCounter && !(it.habit.isBinary && it.binaryStatus == BinaryDayStatus.SKIPPED)
+        }
         val weeklySatisfiedSelected = scheduledStatuses.filter {
             it.habit.isWeeklyCounter && (it.isCompletedOnSelectedDay || it.dayCount > 0)
         }
@@ -456,7 +552,8 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             val dailyHabits = active.filter { habit ->
                 !habit.isWeeklyCounter &&
                     habit.isScheduledOn(day) &&
-                    (!habit.isAbstinence || day.epochDay >= habit.createdAtEpochDay)
+                    (!habit.isAbstinence || day.epochDay >= habit.createdAtEpochDay) &&
+                    !(habit.isBinary && skippedDaysMap[habit.id]?.contains(day.epochDay) == true)
             }
             val weeklyHabits = active.filter { it.isWeeklyCounter }
             val dailyDone = dailyHabits.count { completedDaysMap[it.id]?.contains(day.epochDay) == true }
@@ -478,7 +575,8 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             val dailyHabits = active.filter { habit ->
                 !habit.isWeeklyCounter &&
                     habit.isScheduledOn(day) &&
-                    (!habit.isAbstinence || day.epochDay >= habit.createdAtEpochDay)
+                    (!habit.isAbstinence || day.epochDay >= habit.createdAtEpochDay) &&
+                    !(habit.isBinary && skippedDaysMap[habit.id]?.contains(day.epochDay) == true)
             }
             val weeklyHabits = active.filter { it.isWeeklyCounter }
             val dailyDone = dailyHabits.count { completedDaysMap[it.id]?.contains(day.epochDay) == true }
@@ -500,7 +598,8 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             if (day > today) 0 else active.count { habit ->
                 !habit.isWeeklyCounter &&
                     habit.isScheduledOn(day) &&
-                    (!habit.isAbstinence || day.epochDay >= habit.createdAtEpochDay)
+                    (!habit.isAbstinence || day.epochDay >= habit.createdAtEpochDay) &&
+                    !(habit.isBinary && skippedDaysMap[habit.id]?.contains(day.epochDay) == true)
             }
         }
         val dailyWeekDone = (0..6).sumOf { offset ->
@@ -510,6 +609,7 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 !habit.isWeeklyCounter &&
                     habit.isScheduledOn(day) &&
                     (!habit.isAbstinence || day.epochDay >= habit.createdAtEpochDay) &&
+                    !(habit.isBinary && skippedDaysMap[habit.id]?.contains(day.epochDay) == true) &&
                     completedDaysMap[habit.id]?.contains(day.epochDay) == true
             }
         }
@@ -554,7 +654,8 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             val scheduled = active.filter { habit ->
                 !habit.isWeeklyCounter &&
                     habit.isScheduledOn(day) &&
-                    (!habit.isAbstinence || day.epochDay >= habit.createdAtEpochDay)
+                    (!habit.isAbstinence || day.epochDay >= habit.createdAtEpochDay) &&
+                    !(habit.isBinary && skippedDaysMap[habit.id]?.contains(day.epochDay) == true)
             }
             scheduled.isNotEmpty() && scheduled.all { habit ->
                 completedDaysMap[habit.id]?.contains(day.epochDay) == true
@@ -569,6 +670,7 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             if (habit == null) false
             else if (habit.isWeeklyCounter) completion.completedCount > 0
             else if (habit.isAbstinence) false
+            else if (habit.isBinary) BinaryDayStatus.fromEntity(completion, habit.targetCount) == BinaryDayStatus.COMPLETED
             else completion.completedCount >= habit.targetCount
         }
         val abstinenceCleanCheckIns = allHabits
@@ -593,12 +695,19 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         val overviewWeekDates = (0..6).map { overviewWeekStart.plusDays(it.toLong()) }
         val weekOverviewRows = active.map { habit ->
             val cells = overviewWeekDates.map { date ->
-                val count = completionLookup[habit.id to date.epochDay]?.completedCount ?: 0
+                val completion = completionLookup[habit.id to date.epochDay]
+                val count = completion?.completedCount ?: 0
+                val binaryStatus = if (habit.isBinary) {
+                    BinaryDayStatus.fromEntity(completion, habit.targetCount)
+                } else {
+                    BinaryDayStatus.UNLOGGED
+                }
                 val slipCount = slipsByHabitAndDay[habit.id to date.epochDay]?.size ?: 0
                 val isTracked = !habit.isAbstinence || date.epochDay >= habit.createdAtEpochDay || slipCount > 0
                 val isScheduled = habit.isScheduledOn(date)
                 val isDone = when (habit.type) {
-                    HabitType.BINARY, HabitType.COUNTER -> count >= habit.targetCount
+                    HabitType.BINARY -> binaryStatus == BinaryDayStatus.COMPLETED
+                    HabitType.COUNTER -> count >= habit.targetCount
                     HabitType.WEEKLY_COUNTER -> count > 0
                     HabitType.ABSTINENCE -> isTracked && date <= today && slipCount == 0
                 }
@@ -608,12 +717,17 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                     isDone = isDone,
                     isScheduled = isScheduled,
                     isFuture = date > today,
+                    binaryStatus = binaryStatus,
                     slipCount = slipCount,
                     isTracked = isTracked
                 )
             }
             val weeklySum = cells.sumOf { it.count }
-            val scheduledCells = cells.filter { it.isScheduled && !it.isFuture && it.isTracked }
+            val scheduledCells = if (habit.isBinary) {
+                cells.filter { !it.isFuture && (it.binaryStatus == BinaryDayStatus.COMPLETED || it.binaryStatus == BinaryDayStatus.FAILED) }
+            } else {
+                cells.filter { it.isScheduled && !it.isFuture && it.isTracked }
+            }
             val scheduledDone = scheduledCells.count { it.isDone }
             val weeklyGoalReached = if (habit.isWeeklyCounter) {
                 weeklySum >= habit.targetCount
@@ -716,7 +830,37 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
 
-                HabitType.BINARY, HabitType.COUNTER -> {
+                HabitType.BINARY -> {
+                    var completed = 0
+                    var failed = 0
+                    var skipped = 0
+                    for (d in targetMonthStart.epochDay..effectiveMonthEnd.epochDay) {
+                        val status = BinaryDayStatus.fromEntity(completionLookup[habit.id to d], habit.targetCount)
+                        when (status) {
+                            BinaryDayStatus.COMPLETED -> completed++
+                            BinaryDayStatus.FAILED -> failed++
+                            BinaryDayStatus.SKIPPED -> skipped++
+                            BinaryDayStatus.UNLOGGED -> Unit
+                        }
+                    }
+                    val evaluated = completed + failed
+                    val onPlanRate = if (evaluated == 0) 0 else ((completed * 100f) / evaluated).roundToInt().coerceIn(0, 100)
+                    val monthFailures = binaryFailuresByHabit[habit.id].orEmpty()
+                        .filter { it.epochDay in targetMonthStart.epochDay..effectiveMonthEnd.epochDay }
+                        .take(10)
+                    MonthOverviewRow(
+                        habit = habit,
+                        completionPercent = onPlanRate,
+                        completedPeriodsCount = completed,
+                        totalPeriodsCount = evaluated,
+                        totalUnitsLogged = completed,
+                        failedCount = failed,
+                        skippedCount = skipped,
+                        recentFailureLogs = monthFailures
+                    )
+                }
+
+                HabitType.COUNTER -> {
                     var scheduled = 0
                     var completed = 0
                     var unitsSum = 0
@@ -826,7 +970,50 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
 
-                HabitType.BINARY, HabitType.COUNTER -> {
+                HabitType.BINARY -> {
+                    var completed = 0
+                    var failed = 0
+                    var skipped = 0
+                    var bestStreak = 0
+                    var running = 0
+                    for (d in yearStart.epochDay..effectiveYearEnd.epochDay) {
+                        val date = SimpleDate.fromEpochDay(d)
+                        val status = BinaryDayStatus.fromEntity(completionLookup[habit.id to d], habit.targetCount)
+                        when (status) {
+                            BinaryDayStatus.COMPLETED -> completed++
+                            BinaryDayStatus.FAILED -> failed++
+                            BinaryDayStatus.SKIPPED -> skipped++
+                            BinaryDayStatus.UNLOGGED -> Unit
+                        }
+                        if (d >= habit.createdAtEpochDay && habit.isScheduledOn(date)) {
+                            when (status) {
+                                BinaryDayStatus.SKIPPED -> Unit // Neutral
+                                BinaryDayStatus.COMPLETED -> {
+                                    running++
+                                    if (running > bestStreak) bestStreak = running
+                                }
+                                BinaryDayStatus.FAILED, BinaryDayStatus.UNLOGGED -> running = 0
+                            }
+                        }
+                    }
+                    val evaluated = completed + failed
+                    val onPlanRate = if (evaluated == 0) 0 else ((completed * 100f) / evaluated).roundToInt().coerceIn(0, 100)
+                    val yearFailures = binaryFailuresByHabit[habit.id].orEmpty()
+                        .filter { it.epochDay in yearStart.epochDay..effectiveYearEnd.epochDay }
+                        .take(12)
+                    YearOverviewRow(
+                        habit = habit,
+                        totalCompletions = completed,
+                        totalUnitsLogged = completed,
+                        bestStreak = bestStreak,
+                        consistencyPercent = onPlanRate,
+                        failedCount = failed,
+                        skippedCount = skipped,
+                        recentFailureLogs = yearFailures
+                    )
+                }
+
+                HabitType.COUNTER -> {
                     var scheduled = 0
                     var completed = 0
                     var unitsSum = 0
@@ -918,7 +1105,65 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         for (habit in scopedHabits) {
             val logged = completionLookup[habit.id to date.epochDay]?.completedCount ?: 0
             when (habit.type) {
-                HabitType.BINARY, HabitType.COUNTER -> {
+                HabitType.BINARY -> {
+                    val completion = completionLookup[habit.id to date.epochDay]
+                    val binaryStatus = BinaryDayStatus.fromEntity(completion, habit.targetCount)
+                    val isScheduled = habit.isScheduledOn(date)
+                    when (binaryStatus) {
+                        BinaryDayStatus.SKIPPED -> {
+                            // Excluded from day denominator (neutral), but surfaced in day breakdown
+                            entries.add(
+                                HeatmapDayHabitEntry(
+                                    habit = habit,
+                                    loggedCount = 0,
+                                    targetCount = 1,
+                                    outcome = DayHabitOutcome.SKIPPED
+                                )
+                            )
+                        }
+                        BinaryDayStatus.COMPLETED -> {
+                            scheduledDailyCount++
+                            ratioSum += 1f
+                            completedDailyCount++
+                            entries.add(
+                                HeatmapDayHabitEntry(
+                                    habit = habit,
+                                    loggedCount = 1,
+                                    targetCount = 1,
+                                    outcome = DayHabitOutcome.COMPLETED,
+                                    note = completion?.note.orEmpty()
+                                )
+                            )
+                        }
+                        BinaryDayStatus.FAILED -> {
+                            scheduledDailyCount++
+                            entries.add(
+                                HeatmapDayHabitEntry(
+                                    habit = habit,
+                                    loggedCount = 0,
+                                    targetCount = 1,
+                                    outcome = DayHabitOutcome.FAILED,
+                                    note = completion?.note.orEmpty()
+                                )
+                            )
+                        }
+                        BinaryDayStatus.UNLOGGED -> {
+                            if (isScheduled) {
+                                scheduledDailyCount++
+                                entries.add(
+                                    HeatmapDayHabitEntry(
+                                        habit = habit,
+                                        loggedCount = 0,
+                                        targetCount = 1,
+                                        outcome = DayHabitOutcome.MISSED
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HabitType.COUNTER -> {
                     val isScheduled = habit.isScheduledOn(date)
                     val habitRatio = logged.toFloat() / habit.targetCount.coerceAtLeast(1)
                     if (isScheduled) {

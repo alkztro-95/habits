@@ -60,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.HabitCompletionEntity
+import com.example.data.model.BinaryDayStatus
 import com.example.data.model.HabitItem
 import com.example.data.model.HabitSlipLog
 import com.example.data.model.SimpleDate
@@ -257,6 +259,13 @@ fun HabitDetailScreen(
                         today = today,
                         monthStart = displayedMonthStart,
                         completionsByDay = detailState.completionsByDay.mapValues { it.value.completedCount },
+                        binaryStatusByDay = if (habit.isBinary) {
+                            detailState.completionsByDay.mapValues {
+                                BinaryDayStatus.fromEntity(it.value, habit.targetCount)
+                            }
+                        } else {
+                            emptyMap()
+                        },
                         slipsByDay = slipsByDay,
                         onPreviousMonth = { displayedMonthStart = displayedMonthStart.plusMonths(-1) },
                         onNextMonth = {
@@ -338,17 +347,39 @@ fun HabitDetailScreen(
                         }
                         recentNotes.forEach { entry ->
                             item(key = "note_${entry.epochDay}") {
+                                val isFailedEntry = habit.isBinary &&
+                                    BinaryDayStatus.fromEntity(entry, habit.targetCount) == BinaryDayStatus.FAILED
                                 Surface(
                                     shape = MaterialTheme.shapes.large,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp)) {
-                                        Text(
-                                            text = SimpleDate.fromEpochDay(entry.epochDay).formatHeader(),
-                                            style = RitmoTextStyles.MonoLabel,
-                                            color = accent
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = SimpleDate.fromEpochDay(entry.epochDay).formatHeader(),
+                                                style = RitmoTextStyles.MonoLabel,
+                                                color = if (isFailedEntry) AccentTerracotta else accent
+                                            )
+                                            if (isFailedEntry) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = AccentTerracotta.copy(alpha = 0.16f)
+                                                ) {
+                                                    Text(
+                                                        text = "OFF-PLAN",
+                                                        style = RitmoTextStyles.MonoBadge,
+                                                        fontSize = 10.sp,
+                                                        color = AccentTerracotta,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             text = entry.note,
@@ -463,6 +494,7 @@ private fun MonthlyCalendarCard(
     today: SimpleDate,
     monthStart: SimpleDate,
     completionsByDay: Map<Long, Int>,
+    binaryStatusByDay: Map<Long, BinaryDayStatus> = emptyMap(),
     slipsByDay: Map<Long, List<HabitSlipLog>> = emptyMap(),
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
@@ -532,6 +564,13 @@ private fun MonthlyCalendarCard(
                             } else {
                                 val dayDate = SimpleDate(monthStart.year, monthStart.month, dayNum)
                                 val count = completionsByDay[dayDate.epochDay] ?: 0
+                                val binaryStatus = if (habit.isBinary) {
+                                    binaryStatusByDay[dayDate.epochDay] ?: BinaryDayStatus.UNLOGGED
+                                } else {
+                                    BinaryDayStatus.UNLOGGED
+                                }
+                                val isBinaryFailed = habit.isBinary && binaryStatus == BinaryDayStatus.FAILED
+                                val isBinarySkipped = habit.isBinary && binaryStatus == BinaryDayStatus.SKIPPED
                                 val daySlipsCount = slipsByDay[dayDate.epochDay]?.size ?: 0
                                 val isFuture = dayDate > today
                                 val isToday = dayDate == today
@@ -551,6 +590,7 @@ private fun MonthlyCalendarCard(
                                 val weekMet = habit.isWeeklyCounter && weekSum >= habit.targetCount
                                 val weekPartial = habit.isWeeklyCounter && weekSum > 0 && weekSum < habit.targetCount
                                 val isDone = when {
+                                    habit.isBinary -> binaryStatus == BinaryDayStatus.COMPLETED
                                     habit.isAbstinence -> isTrackedAbstinence && daySlipsCount == 0
                                     habit.isWeeklyCounter -> weekMet
                                     else -> count >= habit.targetCount
@@ -563,6 +603,8 @@ private fun MonthlyCalendarCard(
                                         .clip(CircleShape)
                                         .background(
                                             when {
+                                                isBinaryFailed -> AccentTerracotta
+                                                isBinarySkipped -> MaterialTheme.colorScheme.surfaceContainerHighest
                                                 habit.isAbstinence && daySlipsCount >= 2 -> AccentTerracotta
                                                 habit.isAbstinence && daySlipsCount == 1 -> AccentAmber
                                                 habit.isAbstinence && isDone -> accent
@@ -582,9 +624,10 @@ private fun MonthlyCalendarCard(
                                     Text(
                                         text = dayNum.toString(),
                                         style = RitmoTextStyles.MonoLabel,
-                                        fontWeight = if (isDone || isToday || daySlipsCount > 0) FontWeight.Bold else FontWeight.Medium,
+                                        fontWeight = if (isDone || isToday || daySlipsCount > 0 || isBinaryFailed) FontWeight.Bold else FontWeight.Medium,
                                         color = when {
-                                            isDone || daySlipsCount > 0 -> onAccent
+                                            isDone || daySlipsCount > 0 || isBinaryFailed -> onAccent
+                                            isBinarySkipped -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                             isToday -> MaterialTheme.colorScheme.onPrimaryContainer
                                             isFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                                             else -> MaterialTheme.colorScheme.onSurface

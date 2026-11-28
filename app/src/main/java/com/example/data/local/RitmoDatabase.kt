@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [HabitEntity::class, HabitCompletionEntity::class, HabitSlipEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class RitmoDatabase : RoomDatabase() {
@@ -42,6 +42,22 @@ abstract class RitmoDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `habit_completions` ADD COLUMN `binaryStatus` TEXT NOT NULL DEFAULT 'NONE'"
+                )
+                db.execSQL(
+                    """
+                    UPDATE `habit_completions`
+                    SET `binaryStatus` = 'COMPLETED'
+                    WHERE `completedCount` >= 1
+                      AND `habitId` IN (SELECT `id` FROM `habits` WHERE `habitType` = 'BINARY')
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): RitmoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -49,7 +65,7 @@ abstract class RitmoDatabase : RoomDatabase() {
                     RitmoDatabase::class.java,
                     "ritmo_habits.db"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

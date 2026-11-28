@@ -35,8 +35,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -66,6 +68,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.BinaryDayStatus
+import com.example.data.model.BinaryFailureLog
 import com.example.data.model.HabitSlipLog
 import com.example.data.model.HabitType
 import com.example.data.model.MonthOverviewRow
@@ -477,28 +481,63 @@ private fun WeekGridCard(
                                         }
                                     }
                                     row.habit.isBinary -> {
-                                        if (cell.isDone) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(24.dp)
-                                                    .clip(ExpressiveShapes.Starburst12)
-                                                    .background(MaterialTheme.colorScheme.primary),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = "Done",
-                                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                                    modifier = Modifier.size(14.dp)
+                                        when (cell.binaryStatus) {
+                                            BinaryDayStatus.COMPLETED -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .clip(ExpressiveShapes.Starburst12)
+                                                        .background(MaterialTheme.colorScheme.primary),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = "Completed",
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                            BinaryDayStatus.FAILED -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(AccentTerracotta),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Failed off-plan",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                            BinaryDayStatus.SKIPPED -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.SkipNext,
+                                                        contentDescription = "Skipped",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                            BinaryDayStatus.UNLOGGED -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(18.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                                                 )
                                             }
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(18.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                            )
                                         }
                                     }
                                     row.habit.isWeeklyCounter -> {
@@ -630,7 +669,7 @@ private fun WeekGridCard(
                                         )
                                     }
                                 }
-                            } else if (row.habit.isWeeklyCounter) {
+                            } else if (row.habit.isWeeklyCounter || (row.habit.isBinary && row.scheduledDaysTotal > 0)) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -740,7 +779,10 @@ private fun MonthHabitSummaryCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         val detailLine = when (row.habit.type) {
-                            HabitType.BINARY -> "${row.completedPeriodsCount} / ${row.totalPeriodsCount} DAYS COMPLETED"
+                            HabitType.BINARY -> {
+                                val skippedSuffix = if (row.skippedCount > 0) " · ${row.skippedCount} SKIPPED" else ""
+                                "${row.completedPeriodsCount}/${row.totalPeriodsCount} ON-PLAN RATE$skippedSuffix"
+                            }
                             HabitType.COUNTER -> "${row.completedPeriodsCount}/${row.totalPeriodsCount} DAYS · ${row.totalUnitsLogged} ${row.habit.unitLabel.ifBlank { "units" }.uppercase()}"
                             HabitType.WEEKLY_COUNTER -> "${row.completedPeriodsCount}/${row.totalPeriodsCount} WEEKS · ${row.totalUnitsLogged} ${row.habit.unitLabel.ifBlank { "units" }.uppercase()}"
                             HabitType.ABSTINENCE -> "${row.completedPeriodsCount}/${row.totalPeriodsCount} CLEAN DAYS · BEST ${row.longestCleanStreak.toString().padStart(2, '0')}D"
@@ -827,6 +869,12 @@ private fun MonthHabitSummaryCard(
             if (row.habit.isAbstinence) {
                 Spacer(modifier = Modifier.height(12.dp))
                 ExpandableSlipNotesLog(slips = row.recentSlipLogs)
+            } else if (row.habit.isBinary) {
+                Spacer(modifier = Modifier.height(12.dp))
+                ExpandableBinaryFailureNotesLog(
+                    failures = row.recentFailureLogs,
+                    failedCount = row.failedCount
+                )
             }
         }
     }
@@ -960,6 +1008,7 @@ private fun YearHabitSummaryCard(
                     label = when (row.habit.type) {
                         HabitType.WEEKLY_COUNTER -> "Weeks met"
                         HabitType.ABSTINENCE -> "Clean days"
+                        HabitType.BINARY -> "On-plan"
                         else -> "Completions"
                     },
                     value = row.totalCompletions.toString().padStart(2, '0'),
@@ -969,12 +1018,12 @@ private fun YearHabitSummaryCard(
                     label = when (row.habit.type) {
                         HabitType.ABSTINENCE -> "Total slips"
                         HabitType.COUNTER, HabitType.WEEKLY_COUNTER -> row.habit.unitLabel.ifBlank { "Units" }
-                        HabitType.BINARY -> "Check-ins"
+                        HabitType.BINARY -> "Failed"
                     },
-                    value = if (row.habit.isAbstinence) {
-                        row.totalSlipsCount.toString().padStart(2, '0')
-                    } else {
-                        row.totalUnitsLogged.toString().padStart(2, '0')
+                    value = when (row.habit.type) {
+                        HabitType.ABSTINENCE -> row.totalSlipsCount.toString().padStart(2, '0')
+                        HabitType.BINARY -> row.failedCount.toString().padStart(2, '0')
+                        else -> row.totalUnitsLogged.toString().padStart(2, '0')
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -988,6 +1037,12 @@ private fun YearHabitSummaryCard(
             if (row.habit.isAbstinence) {
                 Spacer(modifier = Modifier.height(12.dp))
                 ExpandableSlipNotesLog(slips = row.recentSlipLogs)
+            } else if (row.habit.isBinary) {
+                Spacer(modifier = Modifier.height(12.dp))
+                ExpandableBinaryFailureNotesLog(
+                    failures = row.recentFailureLogs,
+                    failedCount = row.failedCount
+                )
             }
         }
     }
@@ -1080,6 +1135,107 @@ private fun ExpandableSlipNotesLog(slips: List<HabitSlipLog>) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "${slip.date.formatShort()} · ${slip.formattedTime}",
+                                style = RitmoTextStyles.MonoBadge,
+                                color = AccentTerracotta
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandableBinaryFailureNotesLog(
+    failures: List<BinaryFailureLog>,
+    failedCount: Int
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val chevronAngle by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "binary_failure_notes_chevron"
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .clickable(enabled = failures.isNotEmpty()) { expanded = !expanded }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = when {
+                        failures.isNotEmpty() -> "Recent off-plan notes (${failures.size})"
+                        failedCount > 0 -> "$failedCount off-plan day${if (failedCount == 1) "" else "s"} (no notes)"
+                        else -> "0 off-plan days — on-plan!"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (failures.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Hide off-plan notes" else "Show off-plan notes",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(chevronAngle)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = expanded && failures.isNotEmpty(),
+            enter = expandVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) + fadeIn(tween(180)),
+            exit = shrinkVertically() + fadeOut(tween(140))
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                failures.forEach { failure ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = failure.note.ifBlank { "Off-plan" },
+                                style = RitmoTextStyles.EditorialSubtitle,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = failure.date.formatShort(),
                                 style = RitmoTextStyles.MonoBadge,
                                 color = AccentTerracotta
                             )

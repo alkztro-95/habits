@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -122,6 +123,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.BinaryDayStatus
 import com.example.data.model.DefaultHabitTemplates
 import com.example.data.model.HabitAccent
 import com.example.data.model.HabitCategory
@@ -637,6 +639,8 @@ fun HabitCard(
     onOpenDetail: () -> Unit,
     onOpenNote: () -> Unit,
     onOpenSlipLogger: () -> Unit = {},
+    onSetBinaryStatus: (BinaryDayStatus) -> Unit = {},
+    onOpenBinaryFailureSheet: () -> Unit = {},
     isSelectedToday: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -644,9 +648,15 @@ fun HabitCard(
     val habit = status.habit
     val isDone = status.isCompletedOnSelectedDay
 
+    val binaryStatus = if (habit.isBinary) status.binaryStatus else BinaryDayStatus.UNLOGGED
+    val isBinaryCompleted = habit.isBinary && binaryStatus == BinaryDayStatus.COMPLETED
+    val isBinaryFailed = habit.isBinary && binaryStatus == BinaryDayStatus.FAILED
+    val isBinarySkipped = habit.isBinary && binaryStatus == BinaryDayStatus.SKIPPED
+
     val slipsToday = status.slipsForSelectedDay
     val slipCountToday = slipsToday.size
     val hasSlipsToday = habit.isAbstinence && slipCountToday > 0
+    val isWarmFailureState = hasSlipsToday || isBinaryFailed
 
     val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val warmSlipContainer = if (isDarkSurface) WarmSlipContainerDark else WarmSlipContainerLight
@@ -657,7 +667,8 @@ fun HabitCard(
 
     val cardColor by animateColorAsState(
         targetValue = when {
-            hasSlipsToday -> warmSlipContainer
+            isWarmFailureState -> warmSlipContainer
+            isBinarySkipped -> MaterialTheme.colorScheme.surfaceContainerLowest
             isDone -> MaterialTheme.colorScheme.secondaryContainer
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
@@ -668,17 +679,20 @@ fun HabitCard(
         label = "habit_card_bg_${habit.id}"
     )
     val titleColor = when {
-        hasSlipsToday -> onWarmSlipContainer
+        isWarmFailureState -> onWarmSlipContainer
+        isBinarySkipped -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
         isDone -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
     val subtitleColor = when {
-        hasSlipsToday -> onWarmSlipContainer.copy(alpha = 0.78f)
+        isWarmFailureState -> onWarmSlipContainer.copy(alpha = 0.78f)
+        isBinarySkipped -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
         isDone -> MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val pillContainerColor = when {
-        hasSlipsToday -> MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+        isWarmFailureState -> MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+        isBinarySkipped -> MaterialTheme.colorScheme.surfaceContainerLow
         isDone -> MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
@@ -701,7 +715,7 @@ fun HabitCard(
     )
     val badgeBounce = remember { Animatable(1f) }
     var hasMounted by remember { mutableStateOf(false) }
-    LaunchedEffect(isDone, displayedCount, slipCountToday) {
+    LaunchedEffect(isDone, displayedCount, slipCountToday, binaryStatus) {
         if (!hasMounted) {
             hasMounted = true
         } else {
@@ -761,7 +775,7 @@ fun HabitCard(
                 .padding(13.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Row: Expressive geometric shape icon badge + minimal status pill / binary toggle
+            // Top Row: Expressive geometric shape icon badge + status pill / starburst badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -774,7 +788,8 @@ fun HabitCard(
                         .clip(leadingBadgeShape)
                         .background(
                             when {
-                                hasSlipsToday -> AccentTerracotta
+                                isWarmFailureState -> AccentTerracotta
+                                isBinarySkipped -> MaterialTheme.colorScheme.surfaceContainerHigh
                                 isDone -> habit.accent.color
                                 else -> habit.accent.color.copy(alpha = 0.22f)
                             }
@@ -784,45 +799,122 @@ fun HabitCard(
                     Icon(
                         imageVector = habit.icon.icon,
                         contentDescription = habit.name,
-                        tint = if (isDone || hasSlipsToday) Color.White else habit.accent.color,
+                        tint = when {
+                            isDone || isWarmFailureState -> Color.White
+                            isBinarySkipped -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                            else -> habit.accent.color
+                        },
                         modifier = Modifier.size(19.dp)
                     )
                 }
 
                 if (habit.isBinary) {
-                    val checkShape = remember(badgeMorph) {
-                        ExpressiveMorphShape(
-                            from = ExpressiveShapeKind.SOFT_DIAMOND,
-                            to = ExpressiveShapeKind.STARBURST_12,
-                            morphFraction = badgeMorph
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .scale(checkScale)
-                            .clip(checkShape)
-                            .background(
-                                if (isDone) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceContainerHigh
-                            )
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggle()
+                    when (binaryStatus) {
+                        BinaryDayStatus.COMPLETED -> {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .scale(checkScale)
+                                    .clip(ExpressiveShapes.Starburst12)
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .testTag("binary_completed_badge_${habit.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Completed",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                            .testTag("toggle_habit_${habit.id}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = if (isDone) "Completed" else "Mark completed",
-                            tint = if (isDone) {
-                                MaterialTheme.colorScheme.onPrimary
+                        }
+
+                        BinaryDayStatus.FAILED -> {
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenBinaryFailureSheet()
+                                },
+                                color = AccentTerracotta,
+                                shape = CircleShape,
+                                modifier = Modifier.testTag("binary_failed_badge_${habit.id}")
+                            ) {
+                                Text(
+                                    text = "OFF-PLAN",
+                                    style = RitmoTextStyles.MonoBadge,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        BinaryDayStatus.SKIPPED -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = CircleShape,
+                                modifier = Modifier.testTag("binary_skipped_badge_${habit.id}")
+                            ) {
+                                Text(
+                                    text = "SKIPPED",
+                                    fontFamily = RobotoSerifFamily,
+                                    fontStyle = FontStyle.Italic,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        BinaryDayStatus.UNLOGGED -> {
+                            if (status.currentStreak > 0) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = CircleShape
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                            contentDescription = "Current streak",
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "${status.currentStreak.toString().padStart(2, '0')}D",
+                                            style = RitmoTextStyles.MonoBadge,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
+                                }
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                            },
-                            modifier = Modifier.size(19.dp)
-                        )
+                                val cat = habit.category
+                                if (cat != null) {
+                                    Surface(
+                                        color = cat.popColor.copy(alpha = 0.14f),
+                                        shape = CircleShape
+                                    ) {
+                                        Text(
+                                            text = cat.label,
+                                            style = RitmoTextStyles.EditorialCategory,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.size(1.dp))
+                                }
+                            }
+                        }
                     }
                 } else if (habit.isAbstinence) {
                     Surface(
@@ -915,16 +1007,18 @@ fun HabitCard(
             // Middle: Oversized Bold Condensed Italic habit title (24.sp, W800, width 75, italic)
             var titleLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
             val strikeFraction by animateFloatAsState(
-                targetValue = if (isDone && habit.isBinary) 1f else 0f,
+                targetValue = if (isBinaryCompleted) 1f else 0f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
                     stiffness = Spring.StiffnessMediumLow
                 ),
                 label = "title_strike_${habit.id}"
             )
-            val latestSlipNote = if (hasSlipsToday) {
-                slipsToday.firstOrNull { it.note.isNotBlank() }?.note
-            } else null
+            val previewNote = when {
+                hasSlipsToday -> slipsToday.firstOrNull { it.note.isNotBlank() }?.note
+                isBinaryFailed -> status.noteForDay.takeIf { it.isNotBlank() }
+                else -> null
+            }
 
             Box(
                 modifier = Modifier
@@ -936,8 +1030,8 @@ fun HabitCard(
                     Text(
                         text = habit.name,
                         style = RitmoTextStyles.BentoHabitTitle,
-                        color = titleColor.copy(alpha = if (isDone && habit.isBinary) 0.80f else 1f),
-                        maxLines = if (latestSlipNote != null) 1 else 2,
+                        color = titleColor.copy(alpha = if (isBinaryCompleted) 0.80f else 1f),
+                        maxLines = if (previewNote != null) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { titleLayout = it },
                         modifier = Modifier.drawWithContent {
@@ -965,9 +1059,9 @@ fun HabitCard(
                             }
                         }
                     )
-                    if (latestSlipNote != null) {
+                    if (previewNote != null) {
                         Text(
-                            text = "\"$latestSlipNote\"",
+                            text = "\"$previewNote\"",
                             style = RitmoTextStyles.EditorialSubtitle,
                             fontSize = 11.5.sp,
                             lineHeight = 14.sp,
@@ -1077,91 +1171,131 @@ fun HabitCard(
                     }
                 }
             } else if (habit.isBinary) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val cat = habit.category
-                    if (cat != null) {
-                        Surface(
-                            color = if (isDone) {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                            } else {
-                                cat.popColor.copy(alpha = 0.14f)
-                            },
-                            shape = CircleShape
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(cat.expressiveShape())
-                                        .background(cat.popColor)
-                                )
-                                Text(
-                                    text = cat.label,
-                                    style = RitmoTextStyles.EditorialCategory,
-                                    fontSize = 11.sp,
-                                    color = titleColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = if (isDone) "DONE" else if (isSelectedToday) "TODAY" else "LOG",
-                            style = RitmoTextStyles.MonoBadge,
-                            color = if (isDone) MaterialTheme.colorScheme.primary else subtitleColor
-                        )
-                    }
+                val completeBg by animateColorAsState(
+                    targetValue = if (isBinaryCompleted) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "seg_complete_bg_${habit.id}"
+                )
+                val failBg by animateColorAsState(
+                    targetValue = if (isBinaryFailed) AccentTerracotta else Color.Transparent,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "seg_fail_bg_${habit.id}"
+                )
+                val skipBg by animateColorAsState(
+                    targetValue = if (isBinarySkipped) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "seg_skip_bg_${habit.id}"
+                )
 
-                    if (status.currentStreak > 0) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                            shape = CircleShape
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = "Current streak",
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "${status.currentStreak.toString().padStart(2, '0')}D",
-                                    style = RitmoTextStyles.MonoBadge,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                            }
-                        }
-                    } else if (status.noteForDay.isNotBlank()) {
-                        Surface(
-                            color = pillContainerColor,
-                            shape = CircleShape,
+                Surface(
+                    shape = CircleShape,
+                    color = pillContainerColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .testTag("binary_segmented_${habit.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 1. Check -> Completed
+                        Box(
                             modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
                                 .clip(CircleShape)
+                                .background(completeBg)
                                 .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenNote()
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val next = if (isBinaryCompleted) {
+                                        BinaryDayStatus.UNLOGGED
+                                    } else {
+                                        BinaryDayStatus.COMPLETED
+                                    }
+                                    onSetBinaryStatus(next)
                                 }
+                                .testTag("binary_complete_${habit.id}"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.EditNote,
-                                contentDescription = "Edit note",
-                                tint = subtitleColor,
-                                modifier = Modifier
-                                    .padding(horizontal = 7.dp, vertical = 4.dp)
-                                    .size(14.dp)
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = if (isBinaryCompleted) "Completed (tap to undo)" else "Mark completed",
+                                tint = if (isBinaryCompleted) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    subtitleColor
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        // 2. Cross -> Failed / Off-Plan (opens quick note sheet)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(failBg)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onOpenBinaryFailureSheet()
+                                }
+                                .testTag("binary_fail_${habit.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = if (isBinaryFailed) "Edit off-plan note" else "Mark failed or off-plan",
+                                tint = if (isBinaryFailed) {
+                                    Color.White
+                                } else {
+                                    subtitleColor
+                                },
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+
+                        // 3. Skip / Forward -> Skipped
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(skipBg)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val next = if (isBinarySkipped) {
+                                        BinaryDayStatus.UNLOGGED
+                                    } else {
+                                        BinaryDayStatus.SKIPPED
+                                    }
+                                    onSetBinaryStatus(next)
+                                }
+                                .testTag("binary_skip_${habit.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = if (isBinarySkipped) "Skipped (tap to undo)" else "Skip for today",
+                                tint = if (isBinarySkipped) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    subtitleColor
+                                },
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -2531,6 +2665,199 @@ fun AbstinenceSlipSheet(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun BinaryFailureSheet(
+    habit: HabitItem,
+    selectedDate: SimpleDate,
+    isAlreadyFailed: Boolean,
+    initialNote: String,
+    suggestedNotes: List<String>,
+    onSaveFailed: (note: String) -> Unit,
+    onClearFailed: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = LocalHapticFeedback.current
+    var note by remember(habit.id, selectedDate.epochDay, initialNote) {
+        mutableStateOf(if (isAlreadyFailed) initialNote else "")
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(habit.category.expressiveShape())
+                            .background(AccentTerracotta.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = habit.icon.icon,
+                            contentDescription = null,
+                            tint = AccentTerracotta,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = habit.name,
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = selectedDate.formatHeader(),
+                            style = RitmoTextStyles.MonoDate,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = AccentTerracotta.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "OFF-PLAN",
+                        style = RitmoTextStyles.MonoBadge,
+                        color = AccentTerracotta,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                label = { Text("What happened? (optional)") },
+                placeholder = { Text("e.g. Pastry at work, late takeout, busy morning") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = AccentTerracotta,
+                    unfocusedBorderColor = Color.Transparent
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("binary_failure_note_input")
+            )
+
+            if (suggestedNotes.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Quick 1-tap from recent notes",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        suggestedNotes.forEach { previousNote ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSaveFailed(previousNote)
+                                    onDismiss()
+                                },
+                                shape = CircleShape,
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    labelColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = null,
+                                        tint = AccentTerracotta,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(previousNote) },
+                                modifier = Modifier.testTag("binary_failure_quick_chip_$previousNote")
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onSaveFailed(note)
+                    onDismiss()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("confirm_binary_failure_button"),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentTerracotta,
+                    contentColor = Color.White
+                )
+            ) {
+                Text(
+                    text = when {
+                        isAlreadyFailed && note.isBlank() -> "Save without note"
+                        isAlreadyFailed -> "Update note: \"${note.trim()}\""
+                        note.isBlank() -> "Mark off-plan without note"
+                        else -> "Mark off-plan: \"${note.trim()}\""
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+
+            if (isAlreadyFailed) {
+                TextButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClearFailed()
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("clear_binary_failure_button")
+                ) {
+                    Text(
+                        text = "Clear off-plan status",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

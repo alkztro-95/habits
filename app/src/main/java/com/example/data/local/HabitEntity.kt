@@ -44,7 +44,8 @@ data class HabitCompletionEntity(
     val epochDay: Long,
     val completedCount: Int = 1,
     val note: String = "",
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val binaryStatus: String = "NONE" // NONE, COMPLETED, FAILED, SKIPPED
 )
 
 @Entity(

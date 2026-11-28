@@ -73,6 +73,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.BinaryDayStatus
 import com.example.data.model.HabitCategory
 import com.example.data.model.HabitItem
 import com.example.data.model.HabitTemplate
@@ -98,6 +99,8 @@ fun TodayScreen(
     onOpenHabitDetail: (Long) -> Unit,
     onOpenNote: (HabitWithDayStatus) -> Unit,
     onOpenSlipLogger: (HabitWithDayStatus) -> Unit,
+    onSetBinaryStatus: (HabitItem, BinaryDayStatus) -> Unit = { _, _ -> },
+    onOpenBinaryFailure: (HabitWithDayStatus) -> Unit = {},
     onCreateHabit: () -> Unit,
     onQuickAddTemplate: (HabitTemplate) -> Unit,
     onOpenArchived: () -> Unit,
@@ -450,8 +453,13 @@ fun TodayScreen(
                             }
                         }
                     } else {
-                        val pending = state.habitsForSelectedDay.filter { !it.isCompletedOnSelectedDay }
+                        val pending = state.habitsForSelectedDay.filter {
+                            !it.isCompletedOnSelectedDay && !(it.habit.isBinary && it.binaryStatus == BinaryDayStatus.SKIPPED)
+                        }
                         val completed = state.habitsForSelectedDay.filter { it.isCompletedOnSelectedDay }
+                        val skipped = state.habitsForSelectedDay.filter {
+                            it.habit.isBinary && it.binaryStatus == BinaryDayStatus.SKIPPED
+                        }
 
                         if (pending.isNotEmpty()) {
                             item(span = { GridItemSpan(2) }) {
@@ -474,6 +482,8 @@ fun TodayScreen(
                                     onOpenDetail = { onOpenHabitDetail(status.habit.id) },
                                     onOpenNote = { onOpenNote(status) },
                                     onOpenSlipLogger = { onOpenSlipLogger(status) },
+                                    onSetBinaryStatus = { next -> onSetBinaryStatus(status.habit, next) },
+                                    onOpenBinaryFailureSheet = { onOpenBinaryFailure(status) },
                                     isSelectedToday = activeDate == state.today,
                                     modifier = Modifier.animateItem(
                                         fadeInSpec = tween(220),
@@ -509,6 +519,45 @@ fun TodayScreen(
                                     onOpenDetail = { onOpenHabitDetail(status.habit.id) },
                                     onOpenNote = { onOpenNote(status) },
                                     onOpenSlipLogger = { onOpenSlipLogger(status) },
+                                    onSetBinaryStatus = { next -> onSetBinaryStatus(status.habit, next) },
+                                    onOpenBinaryFailureSheet = { onOpenBinaryFailure(status) },
+                                    isSelectedToday = activeDate == state.today,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(220),
+                                        fadeOutSpec = tween(160),
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                )
+                            }
+                        }
+
+                        if (skipped.isNotEmpty()) {
+                            item(span = { GridItemSpan(2) }) {
+                                SectionPillHeader(
+                                    title = "Skipped",
+                                    count = skipped.size,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                            items(
+                                items = skipped,
+                                key = { "skipped_${it.habit.id}" }
+                            ) { status ->
+                                HabitCard(
+                                    status = status,
+                                    onToggle = { onToggleHabit(status.habit) },
+                                    onIncrement = { onAdjustCount(status.habit, +1) },
+                                    onDecrement = { onAdjustCount(status.habit, -1) },
+                                    onOpenDetail = { onOpenHabitDetail(status.habit.id) },
+                                    onOpenNote = { onOpenNote(status) },
+                                    onOpenSlipLogger = { onOpenSlipLogger(status) },
+                                    onSetBinaryStatus = { next -> onSetBinaryStatus(status.habit, next) },
+                                    onOpenBinaryFailureSheet = { onOpenBinaryFailure(status) },
                                     isSelectedToday = activeDate == state.today,
                                     modifier = Modifier.animateItem(
                                         fadeInSpec = tween(220),

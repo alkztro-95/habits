@@ -84,12 +84,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.model.BinaryDayStatus
 import com.example.data.model.HabitItem
 import com.example.data.model.HabitWithDayStatus
 import com.example.ui.HabitViewModel
 import com.example.ui.RitmoUiState
 import com.example.ui.components.AbstinenceSlipSheet
 import com.example.ui.components.ArchivedHabitsSheet
+import com.example.ui.components.BinaryFailureSheet
 import com.example.ui.components.HabitEditorSheet
 import com.example.ui.components.QuickNoteDialog
 import com.example.ui.screens.HabitDetailScreen
@@ -139,6 +141,7 @@ fun RitmoApp(viewModel: HabitViewModel = viewModel()) {
     var editingHabit by remember { mutableStateOf<HabitItem?>(null) }
     var noteTarget by remember { mutableStateOf<HabitWithDayStatus?>(null) }
     var slipLogHabitId by remember { mutableStateOf<Long?>(null) }
+    var binaryFailureHabitId by remember { mutableStateOf<Long?>(null) }
     var showArchivedSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(snackbarMessage) {
@@ -247,6 +250,16 @@ fun RitmoApp(viewModel: HabitViewModel = viewModel()) {
                                             },
                                             onOpenNote = { status -> noteTarget = status },
                                             onOpenSlipLogger = { status -> slipLogHabitId = status.habit.id },
+                                            onSetBinaryStatus = { habit, binaryStatus ->
+                                                viewModel.setBinaryStatus(
+                                                    habit = habit,
+                                                    epochDay = readyState.selectedDate.epochDay,
+                                                    status = binaryStatus
+                                                )
+                                            },
+                                            onOpenBinaryFailure = { status ->
+                                                binaryFailureHabitId = status.habit.id
+                                            },
                                             onCreateHabit = {
                                                 editingHabit = null
                                                 showEditorSheet = true
@@ -436,6 +449,39 @@ fun RitmoApp(viewModel: HabitViewModel = viewModel()) {
             },
             onDeleteSlip = viewModel::deleteAbstinenceSlip,
             onDismiss = { slipLogHabitId = null }
+        )
+    }
+
+    val liveBinaryFailureTarget = remember(binaryFailureHabitId, readyState) {
+        val id = binaryFailureHabitId ?: return@remember null
+        if (readyState == null) return@remember null
+        readyState.habitsForSelectedDay.firstOrNull { it.habit.id == id }
+            ?: readyState.activeHabits.firstOrNull { it.habit.id == id }
+    }
+    if (liveBinaryFailureTarget != null && readyState != null) {
+        BinaryFailureSheet(
+            habit = liveBinaryFailureTarget.habit,
+            selectedDate = readyState.selectedDate,
+            isAlreadyFailed = liveBinaryFailureTarget.binaryStatus == BinaryDayStatus.FAILED,
+            initialNote = liveBinaryFailureTarget.noteForDay,
+            suggestedNotes = liveBinaryFailureTarget.suggestedFailureNotes,
+            onSaveFailed = { note ->
+                viewModel.setBinaryStatus(
+                    habit = liveBinaryFailureTarget.habit,
+                    epochDay = readyState.selectedDate.epochDay,
+                    status = BinaryDayStatus.FAILED,
+                    noteOverride = note
+                )
+            },
+            onClearFailed = {
+                viewModel.setBinaryStatus(
+                    habit = liveBinaryFailureTarget.habit,
+                    epochDay = readyState.selectedDate.epochDay,
+                    status = BinaryDayStatus.UNLOGGED,
+                    noteOverride = ""
+                )
+            },
+            onDismiss = { binaryFailureHabitId = null }
         )
     }
 }

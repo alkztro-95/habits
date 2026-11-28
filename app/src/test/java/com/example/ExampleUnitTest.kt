@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.local.HabitCompletionEntity
 import com.example.data.local.HabitSlipEntity
+import com.example.data.model.BinaryDayStatus
 import com.example.data.model.DayHabitOutcome
 import com.example.data.model.HabitAccent
 import com.example.data.model.HabitCategory
@@ -246,5 +247,67 @@ class ExampleUnitTest {
         assertEquals(0.25f, multiSlips.first)
         assertEquals(DayHabitOutcome.MISSED, multiSlips.second)
         assertEquals(HeatmapLevel.LOW, HeatmapLevel.fromRatio(multiSlips.first))
+    }
+
+    @Test
+    fun `binary 3-state resolves legacy entities and keeps skipped neutral in streaks and rate`() {
+        assertEquals(BinaryDayStatus.UNLOGGED, BinaryDayStatus.fromEntity(null))
+        assertEquals(
+            BinaryDayStatus.COMPLETED,
+            BinaryDayStatus.fromEntity(HabitCompletionEntity(habitId = 6L, epochDay = 1L, completedCount = 1, binaryStatus = "NONE"))
+        )
+        assertEquals(
+            BinaryDayStatus.FAILED,
+            BinaryDayStatus.fromEntity(HabitCompletionEntity(habitId = 6L, epochDay = 2L, completedCount = 0, binaryStatus = "FAILED", note = "pastry"))
+        )
+        assertEquals(
+            BinaryDayStatus.SKIPPED,
+            BinaryDayStatus.fromEntity(HabitCompletionEntity(habitId = 6L, epochDay = 3L, completedCount = 0, binaryStatus = "SKIPPED"))
+        )
+
+        val today = SimpleDate(2026, 11, 26)
+        val breakfast = HabitItem(
+            id = 6L,
+            name = "Desayuno",
+            cue = "Healthy morning meal",
+            type = HabitType.BINARY,
+            category = HabitCategory.NUTRITION,
+            icon = HabitIcon.FOOD,
+            accent = HabitAccent.EMERALD,
+            timeOfDay = HabitTimeOfDay.MORNING,
+            targetDaysMask = 0b1111111,
+            targetCount = 1,
+            unitLabel = "",
+            isArchived = false,
+            createdAtEpochDay = today.minusDays(3).epochDay // 4 days total: d-3, d-2, d-1, today
+        )
+        val completions = listOf(
+            HabitCompletionEntity(habitId = 6L, epochDay = today.minusDays(3).epochDay, completedCount = 1, binaryStatus = "COMPLETED"),
+            HabitCompletionEntity(habitId = 6L, epochDay = today.minusDays(2).epochDay, completedCount = 0, binaryStatus = "SKIPPED"),
+            HabitCompletionEntity(habitId = 6L, epochDay = today.minusDays(1).epochDay, completedCount = 1, binaryStatus = "COMPLETED"),
+            HabitCompletionEntity(habitId = 6L, epochDay = today.epochDay, completedCount = 0, binaryStatus = "SKIPPED")
+        )
+        val completed = StreakCalculator.buildCompletedDaysMap(listOf(breakfast), completions)[6L].orEmpty()
+        val skipped = StreakCalculator.buildSkippedDaysMap(listOf(breakfast), completions)[6L].orEmpty()
+        val failed = StreakCalculator.buildFailedDaysMap(listOf(breakfast), completions)[6L].orEmpty()
+
+        // Both skipped days (d-2 and today) are neutral: streak remains 2, rate = 2/2 = 100%
+        assertEquals(2, StreakCalculator.calculateCurrentStreak(breakfast, completed, emptyMap(), today, skipped, failed))
+        assertEquals(2, StreakCalculator.calculateBestStreak(breakfast, completed, emptyMap(), today, skipped))
+        assertEquals(100, StreakCalculator.calculateCompletionRateLastDays(breakfast, completed, emptyMap(), 30, today, skipped))
+
+        // Logging FAILED today immediately breaks current streak to 0 and drops rate to 2/3 = 67%
+        val failedTodayCompletions = completions.dropLast(1) + HabitCompletionEntity(
+            habitId = 6L,
+            epochDay = today.epochDay,
+            completedCount = 0,
+            binaryStatus = "FAILED",
+            note = "croissant"
+        )
+        val failedSetToday = StreakCalculator.buildFailedDaysMap(listOf(breakfast), failedTodayCompletions)[6L].orEmpty()
+        val skippedSetWithoutToday = StreakCalculator.buildSkippedDaysMap(listOf(breakfast), failedTodayCompletions)[6L].orEmpty()
+        assertEquals(0, StreakCalculator.calculateCurrentStreak(breakfast, completed, emptyMap(), today, skippedSetWithoutToday, failedSetToday))
+        assertEquals(2, StreakCalculator.calculateBestStreak(breakfast, completed, emptyMap(), today, skippedSetWithoutToday))
+        assertEquals(67, StreakCalculator.calculateCompletionRateLastDays(breakfast, completed, emptyMap(), 30, today, skippedSetWithoutToday))
     }
 }

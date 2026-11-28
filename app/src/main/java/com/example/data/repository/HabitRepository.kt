@@ -4,6 +4,7 @@ import com.example.data.local.HabitCompletionEntity
 import com.example.data.local.HabitDao
 import com.example.data.local.HabitEntity
 import com.example.data.local.HabitSlipEntity
+import com.example.data.model.BinaryDayStatus
 import com.example.data.model.HabitAccent
 import com.example.data.model.HabitCategory
 import com.example.data.model.HabitIcon
@@ -91,25 +92,80 @@ class HabitRepository(private val habitDao: HabitDao) {
 
     suspend fun toggleBinaryHabit(habit: HabitItem, epochDay: Long) {
         val existing = habitDao.getCompletionForDay(habit.id, epochDay)
-        if (existing != null && existing.completedCount >= habit.targetCount) {
-            if (existing.note.isBlank()) {
-                habitDao.deleteCompletion(habit.id, epochDay)
-            } else {
+        val currentStatus = BinaryDayStatus.fromEntity(existing, habit.targetCount)
+        val nextStatus = if (currentStatus == BinaryDayStatus.COMPLETED) {
+            BinaryDayStatus.UNLOGGED
+        } else {
+            BinaryDayStatus.COMPLETED
+        }
+        setBinaryStatus(habit, epochDay, nextStatus, existing?.note)
+    }
+
+    suspend fun setBinaryStatus(
+        habit: HabitItem,
+        epochDay: Long,
+        status: BinaryDayStatus,
+        noteOverride: String? = null
+    ) {
+        val existing = habitDao.getCompletionForDay(habit.id, epochDay)
+        val resolvedNote = (noteOverride ?: existing?.note.orEmpty()).trim()
+        when (status) {
+            BinaryDayStatus.UNLOGGED -> {
+                if (resolvedNote.isEmpty()) {
+                    habitDao.deleteCompletion(habit.id, epochDay)
+                } else {
+                    habitDao.upsertCompletion(
+                        HabitCompletionEntity(
+                            id = existing?.id ?: 0L,
+                            habitId = habit.id,
+                            epochDay = epochDay,
+                            completedCount = 0,
+                            note = resolvedNote,
+                            updatedAtMillis = System.currentTimeMillis(),
+                            binaryStatus = "NONE"
+                        )
+                    )
+                }
+            }
+            BinaryDayStatus.COMPLETED -> {
                 habitDao.upsertCompletion(
-                    existing.copy(completedCount = 0, updatedAtMillis = System.currentTimeMillis())
+                    HabitCompletionEntity(
+                        id = existing?.id ?: 0L,
+                        habitId = habit.id,
+                        epochDay = epochDay,
+                        completedCount = habit.targetCount,
+                        note = if (noteOverride != null) resolvedNote else existing?.note.orEmpty(),
+                        updatedAtMillis = System.currentTimeMillis(),
+                        binaryStatus = "COMPLETED"
+                    )
                 )
             }
-        } else {
-            habitDao.upsertCompletion(
-                HabitCompletionEntity(
-                    id = existing?.id ?: 0L,
-                    habitId = habit.id,
-                    epochDay = epochDay,
-                    completedCount = habit.targetCount,
-                    note = existing?.note.orEmpty(),
-                    updatedAtMillis = System.currentTimeMillis()
+            BinaryDayStatus.FAILED -> {
+                habitDao.upsertCompletion(
+                    HabitCompletionEntity(
+                        id = existing?.id ?: 0L,
+                        habitId = habit.id,
+                        epochDay = epochDay,
+                        completedCount = 0,
+                        note = resolvedNote,
+                        updatedAtMillis = System.currentTimeMillis(),
+                        binaryStatus = "FAILED"
+                    )
                 )
-            )
+            }
+            BinaryDayStatus.SKIPPED -> {
+                habitDao.upsertCompletion(
+                    HabitCompletionEntity(
+                        id = existing?.id ?: 0L,
+                        habitId = habit.id,
+                        epochDay = epochDay,
+                        completedCount = 0,
+                        note = if (noteOverride != null) resolvedNote else "",
+                        updatedAtMillis = System.currentTimeMillis(),
+                        binaryStatus = "SKIPPED"
+                    )
+                )
+            }
         }
     }
 
@@ -136,8 +192,9 @@ class HabitRepository(private val habitDao: HabitDao) {
     suspend fun saveDayNote(habit: HabitItem, epochDay: Long, note: String) {
         val existing = habitDao.getCompletionForDay(habit.id, epochDay)
         val cleanNote = note.trim()
+        val currentBinaryStatus = BinaryDayStatus.fromEntity(existing, habit.targetCount)
         if (existing == null && cleanNote.isEmpty()) return
-        if (existing != null && existing.completedCount == 0 && cleanNote.isEmpty()) {
+        if (existing != null && existing.completedCount == 0 && currentBinaryStatus == BinaryDayStatus.UNLOGGED && cleanNote.isEmpty()) {
             habitDao.deleteCompletion(habit.id, epochDay)
             return
         }
@@ -148,7 +205,8 @@ class HabitRepository(private val habitDao: HabitDao) {
                 epochDay = epochDay,
                 completedCount = existing?.completedCount ?: 0,
                 note = cleanNote,
-                updatedAtMillis = System.currentTimeMillis()
+                updatedAtMillis = System.currentTimeMillis(),
+                binaryStatus = existing?.binaryStatus ?: "NONE"
             )
         )
     }

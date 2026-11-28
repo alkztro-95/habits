@@ -15,6 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -877,6 +880,7 @@ private fun ContributionHeatmapCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeatmapDayDetailCard(
     cell: HeatmapCell,
@@ -888,6 +892,8 @@ private fun HeatmapDayDetailCard(
     val exceededCount = cell.entries.count { it.outcome == DayHabitOutcome.EXCEEDED }
     val completedCount = cell.entries.count { it.outcome == DayHabitOutcome.COMPLETED }
     val partialCount = cell.entries.count { it.outcome == DayHabitOutcome.PARTIAL }
+    val failedCount = cell.entries.count { it.outcome == DayHabitOutcome.FAILED }
+    val skippedCount = cell.entries.count { it.outcome == DayHabitOutcome.SKIPPED }
     val missedCount = cell.entries.count { it.outcome == DayHabitOutcome.MISSED }
 
     Card(
@@ -946,9 +952,10 @@ private fun HeatmapDayDetailCard(
             if (cell.entries.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (exceededCount > 0) {
                         SummaryCountBadge(
@@ -971,6 +978,20 @@ private fun HeatmapDayDetailCard(
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
+                    if (failedCount > 0) {
+                        SummaryCountBadge(
+                            text = "$failedCount failed",
+                            containerColor = AccentTerracotta.copy(alpha = 0.18f),
+                            contentColor = AccentTerracotta
+                        )
+                    }
+                    if (skippedCount > 0) {
+                        SummaryCountBadge(
+                            text = "$skippedCount skipped",
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (missedCount > 0) {
                         SummaryCountBadge(
                             text = "$missedCount missed",
@@ -988,7 +1009,9 @@ private fun HeatmapDayDetailCard(
                             DayHabitOutcome.EXCEEDED -> 0
                             DayHabitOutcome.COMPLETED -> 1
                             DayHabitOutcome.PARTIAL -> 2
-                            DayHabitOutcome.MISSED -> 3
+                            DayHabitOutcome.FAILED -> 3
+                            DayHabitOutcome.SKIPPED -> 4
+                            DayHabitOutcome.MISSED -> 5
                         }
                     }
                 }
@@ -1095,6 +1118,12 @@ private fun HeatmapDayEntryRow(
                 else -> Triple(Icons.Rounded.Timelapse, MaterialTheme.colorScheme.secondary, "${entry.loggedCount}/${entry.targetCount} $unit · Partial")
             }
         }
+        DayHabitOutcome.FAILED -> {
+            Triple(Icons.Rounded.Close, AccentTerracotta, "Failed · Off-plan")
+        }
+        DayHabitOutcome.SKIPPED -> {
+            Triple(Icons.Rounded.SkipNext, MaterialTheme.colorScheme.onSurfaceVariant, "Skipped")
+        }
         DayHabitOutcome.MISSED -> {
             when (entry.habit.type) {
                 HabitType.WEEKLY_COUNTER -> {
@@ -1185,6 +1214,14 @@ private fun HeatmapDayEntryRow(
                     )
                 }
             }
+        } else if (entry.outcome == DayHabitOutcome.FAILED && entry.note.isNotBlank()) {
+            Text(
+                text = "• ${entry.note}",
+                style = RitmoTextStyles.EditorialSubtitle,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 44.dp)
+            )
         }
     }
 }

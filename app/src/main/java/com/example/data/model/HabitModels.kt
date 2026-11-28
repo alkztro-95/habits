@@ -434,6 +434,34 @@ fun HabitEntity.toDomain(): HabitItem {
     )
 }
 
+enum class BinaryDayStatus(val label: String) {
+    UNLOGGED("Unlogged"),
+    COMPLETED("Completed"),
+    FAILED("Failed"),
+    SKIPPED("Skipped");
+
+    companion object {
+        fun fromEntity(entity: HabitCompletionEntity?, targetCount: Int = 1): BinaryDayStatus {
+            if (entity == null) return UNLOGGED
+            return when (entity.binaryStatus) {
+                "COMPLETED" -> COMPLETED
+                "FAILED" -> FAILED
+                "SKIPPED" -> SKIPPED
+                else -> if (entity.completedCount >= targetCount) COMPLETED else UNLOGGED
+            }
+        }
+    }
+}
+
+data class BinaryFailureLog(
+    val habitId: Long,
+    val epochDay: Long,
+    val timestampMillis: Long,
+    val note: String
+) {
+    val date: SimpleDate get() = SimpleDate.fromEpochDay(epochDay)
+}
+
 data class HabitSlipLog(
     val id: Long,
     val habitId: Long,
@@ -472,6 +500,9 @@ data class HabitWithDayStatus(
     val noteForDay: String,
     val completionRate30Days: Int,
     val totalCompletions: Int,
+    val binaryStatus: BinaryDayStatus = BinaryDayStatus.UNLOGGED,
+    val suggestedFailureNotes: List<String> = emptyList(),
+    val recentFailureLogs: List<BinaryFailureLog> = emptyList(),
     val slipsForSelectedDay: List<HabitSlipLog> = emptyList(),
     val recentSlipLogs: List<HabitSlipLog> = emptyList(),
     val suggestedSlipNotes: List<String> = emptyList()
@@ -511,6 +542,8 @@ enum class DayHabitOutcome {
     EXCEEDED,
     COMPLETED,
     PARTIAL,
+    FAILED,
+    SKIPPED,
     MISSED
 }
 
@@ -520,6 +553,7 @@ data class HeatmapDayHabitEntry(
     val targetCount: Int,
     val outcome: DayHabitOutcome,
     val dayLoggedCount: Int = loggedCount,
+    val note: String = "",
     val slipCount: Int = 0,
     val slipNotes: List<String> = emptyList()
 )
@@ -562,6 +596,7 @@ data class WeekCellStatus(
     val isDone: Boolean,
     val isScheduled: Boolean,
     val isFuture: Boolean,
+    val binaryStatus: BinaryDayStatus = BinaryDayStatus.UNLOGGED,
     val slipCount: Int = 0,
     val isTracked: Boolean = true
 )
@@ -582,6 +617,9 @@ data class MonthOverviewRow(
     val completedPeriodsCount: Int, // days completed (or weeks completed for weekly target)
     val totalPeriodsCount: Int,
     val totalUnitsLogged: Int,
+    val failedCount: Int = 0,
+    val skippedCount: Int = 0,
+    val recentFailureLogs: List<BinaryFailureLog> = emptyList(),
     val longestCleanStreak: Int = 0,
     val totalSlipsCount: Int = 0,
     val recentSlipLogs: List<HabitSlipLog> = emptyList()
@@ -593,6 +631,9 @@ data class YearOverviewRow(
     val totalUnitsLogged: Int,
     val bestStreak: Int, // days for daily, weeks for weekly
     val consistencyPercent: Int,
+    val failedCount: Int = 0,
+    val skippedCount: Int = 0,
+    val recentFailureLogs: List<BinaryFailureLog> = emptyList(),
     val totalSlipsCount: Int = 0,
     val recentSlipLogs: List<HabitSlipLog> = emptyList()
 )
@@ -616,7 +657,9 @@ object StreakCalculator {
         habit: HabitItem,
         completedDays: Set<Long>,
         completionLookup: Map<Pair<Long, Long>, HabitCompletionEntity> = emptyMap(),
-        today: SimpleDate = SimpleDate.today()
+        today: SimpleDate = SimpleDate.today(),
+        skippedDays: Set<Long> = emptySet(),
+        failedDays: Set<Long> = emptySet()
     ): Int {
         if (habit.isWeeklyCounter) {
             var streak = 0
@@ -646,8 +689,13 @@ object StreakCalculator {
             if (habit.isScheduledOn(today) && !completedDays.contains(today.epochDay)) {
                 return 0
             }
-        } else if (habit.isScheduledOn(today) && !completedDays.contains(today.epochDay)) {
-            cursor = today.minusDays(1)
+        } else {
+            if (habit.isBinary && failedDays.contains(today.epochDay)) {
+                return 0
+            }
+            if ((habit.isScheduledOn(today) || skippedDays.contains(today.epochDay)) && !completedDays.contains(today.epochDay)) {
+                cursor = today.minusDays(1)
+            }
         }
         val minDay = if (habit.isAbstinence) {
             habit.createdAtEpochDay
@@ -658,7 +706,9 @@ object StreakCalculator {
         while (cursor.epochDay >= minDay && safety < 730) {
             safety++
             if (habit.isScheduledOn(cursor)) {
-                if (completedDays.contains(cursor.epochDay)) {
+                if (skippedDays.contains(cursor.epochDay)) {
+                    // Skipped days are neutral: neither break nor increment the streak
+                } else if (completedDays.contains(cursor.epochDay)) {
                     streak++
                 } else {
                     break
@@ -673,7 +723,8 @@ object StreakCalculator {
         habit: HabitItem,
         completedDays: Set<Long>,
         completionLookup: Map<Pair<Long, Long>, HabitCompletionEntity> = emptyMap(),
-        today: SimpleDate = SimpleDate.today()
+        today: SimpleDate = SimpleDate.today(),
+        skippedDays: Set<Long> = emptySet()
     ): Int {
         if (habit.isWeeklyCounter) {
             val createdWeek = SimpleDate.fromEpochDay(habit.createdAtEpochDay).startOfWeek()
@@ -706,7 +757,9 @@ object StreakCalculator {
         while (day <= today.epochDay) {
             val date = SimpleDate.fromEpochDay(day)
             if (habit.isScheduledOn(date)) {
-                if (completedDays.contains(day)) {
+                if (skippedDays.contains(day)) {
+                    // Skipped days are neutral: keep current running streak unchanged
+                } else if (completedDays.contains(day)) {
                     running++
                     if (running > best) best = running
                 } else {
@@ -723,7 +776,8 @@ object StreakCalculator {
         completedDays: Set<Long>,
         completionLookup: Map<Pair<Long, Long>, HabitCompletionEntity> = emptyMap(),
         days: Int = 30,
-        today: SimpleDate = SimpleDate.today()
+        today: SimpleDate = SimpleDate.today(),
+        skippedDays: Set<Long> = emptySet()
     ): Int {
         if (habit.isWeeklyCounter) {
             val effectiveStartEpoch = minOf(
@@ -751,7 +805,7 @@ object StreakCalculator {
         var d = startEpoch
         while (d <= today.epochDay) {
             val date = SimpleDate.fromEpochDay(d)
-            if (habit.isScheduledOn(date)) {
+            if (habit.isScheduledOn(date) && !skippedDays.contains(d)) {
                 scheduled++
                 if (completedDays.contains(d)) completed++
             }
@@ -769,6 +823,36 @@ object StreakCalculator {
         }
     }
 
+    fun buildSkippedDaysMap(
+        habits: List<HabitItem>,
+        completions: List<HabitCompletionEntity>
+    ): Map<Long, Set<Long>> {
+        val habitsById = habits.associateBy { it.id }
+        val result = mutableMapOf<Long, MutableSet<Long>>()
+        for (c in completions) {
+            val habit = habitsById[c.habitId] ?: continue
+            if (habit.isBinary && BinaryDayStatus.fromEntity(c, habit.targetCount) == BinaryDayStatus.SKIPPED) {
+                result.getOrPut(c.habitId) { mutableSetOf() }.add(c.epochDay)
+            }
+        }
+        return result
+    }
+
+    fun buildFailedDaysMap(
+        habits: List<HabitItem>,
+        completions: List<HabitCompletionEntity>
+    ): Map<Long, Set<Long>> {
+        val habitsById = habits.associateBy { it.id }
+        val result = mutableMapOf<Long, MutableSet<Long>>()
+        for (c in completions) {
+            val habit = habitsById[c.habitId] ?: continue
+            if (habit.isBinary && BinaryDayStatus.fromEntity(c, habit.targetCount) == BinaryDayStatus.FAILED) {
+                result.getOrPut(c.habitId) { mutableSetOf() }.add(c.epochDay)
+            }
+        }
+        return result
+    }
+
     fun buildCompletedDaysMap(
         habits: List<HabitItem>,
         completions: List<HabitCompletionEntity>,
@@ -780,7 +864,8 @@ object StreakCalculator {
         for (c in completions) {
             val habit = habitsById[c.habitId] ?: continue
             val isCompletedDay = when (habit.type) {
-                HabitType.BINARY, HabitType.COUNTER -> c.completedCount >= habit.targetCount
+                HabitType.BINARY -> BinaryDayStatus.fromEntity(c, habit.targetCount) == BinaryDayStatus.COMPLETED
+                HabitType.COUNTER -> c.completedCount >= habit.targetCount
                 HabitType.WEEKLY_COUNTER -> c.completedCount > 0
                 HabitType.ABSTINENCE -> false
             }
